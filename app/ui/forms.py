@@ -680,7 +680,11 @@ _KIND_LABELS = {
 
 def open_account_dialog(page: ft.Page, account: Account | None = None, on_done: Callable | None = None):
     name = form_field("账户名称 *", account.name if account else "")
-    kind = dropdown("类型", ["现金", "银行卡", "电子钱包", "储蓄", "借贷"], account.kind if account else "银行卡")
+    kind = dropdown(
+        "类型",
+        ["现金", "银行卡", "信用卡", "电子钱包", "储蓄", "借贷"],
+        account.kind if account else "银行卡",
+    )
     balance = form_field("初始余额", str(account.initial_balance) if account else "0.00")
 
     def save(_):

@@ -24,6 +24,9 @@ from .money import ZERO, format_money, to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
+# 负债账户的余额不是资产：借贷记的是欠款，信用卡余额同理。
+LIABILITY_KINDS = ("借贷", "信用卡")
+
 def money(value: float) -> str:
     return format_money(value)
 
@@ -70,11 +73,14 @@ def account_balances(session: Session) -> dict[str, float]:
 
 
 def total_assets(session: Session) -> float:
-    """总资产：仅统计非「借贷」类型账户的余额。"""
+    """总资产：不统计「借贷」「信用卡」这类负债账户的余额。"""
     asset_ids = {
         account.id
         for account in session.scalars(
-            select(Account).where(Account.is_deleted.is_(False), Account.kind != "借贷")
+            select(Account).where(
+                Account.is_deleted.is_(False),
+                Account.kind.notin_(LIABILITY_KINDS),
+            )
         )
     }
     total = ZERO

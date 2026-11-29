@@ -91,6 +91,13 @@ class DataLogicTests(unittest.TestCase):
         self.assertEqual(total_assets(self.session), 1000)
         self.assertNotEqual(source.id, target.id)
 
+    def test_credit_card_balance_is_not_counted_as_assets(self) -> None:
+        create(self.session, Account, name="工资卡", kind="银行卡", initial_balance=1000)
+        create(self.session, Account, name="招行信用卡", kind="信用卡", initial_balance=3000)
+        create(self.session, Account, name="花呗", kind="借贷", initial_balance=500)
+
+        self.assertEqual(total_assets(self.session), 1000)
+
     def test_finance_summaries_stay_correct_after_sql_aggregation(self) -> None:
         account = create(self.session, Account, name="钱包", initial_balance=100)
         rows = [
