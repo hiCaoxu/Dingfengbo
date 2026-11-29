@@ -94,6 +94,22 @@ python main.py
 - **任务卡**（`app/services/ai/tasks.py`）：今日建议、写周报、任务拆解、日记润色、消费分析、笔记摘要、健康趋势、待看清单，一键带上对应数据提问。
 - **草稿写回**（`app/services/ai/drafts.py`）：模型只输出 JSON 草稿，应用解析校验后在预览弹窗等用户确认才走 `repo.create` 落库（自动进同步队列），保存后 SnackBar 提供「撤销」。模型始终不直接写库。
 
+## MCP
+
+给 Cursor 或其他 MCP 客户端用的本机接口在 `mcp_server.py`。它直接读写应用的 SQLite（默认 `D:\Data\Dingfengbo\dingfengbo.db`），任务、日记、笔记、健康、记账、习惯、娱乐和人生大事都能查、能写。写操作走和手机端同一套录入，会进入同步队列。不提供删除，也不读设置里的令牌和 AI Key。
+
+```powershell
+python -m pip install -r requirements-dev.txt
+```
+
+项目里的 `.cursor/mcp.json` 已登记这个服务。在 Cursor 里打开本仓库后，到 MCP 设置里启用「定风波」即可。自己接别的客户端时，用 stdio 启动：
+
+```powershell
+python mcp_server.py
+```
+
+工具一览：`today`、`search_records`、`add_todo`、`complete_todo`、`read_diary`、`write_diary`、`list_notes`、`read_note`、`save_note`、`record_transaction`、`finance_month`、`log_health`、`habits`、`report`、`life_events`、`watchlist`。
+
 ## 开发
 
 ```powershell
@@ -110,6 +126,7 @@ python -m pytest -q
 ```
 main.py              桌面端入口
 mobile.py            手机端入口（电脑上也可预览）
+mcp_server.py        本机 MCP（stdio，给外部助手读写数据）
 app/
   main.py            固定左导航 + 右内容区
   theme.py           色板常量 + 运行时 set_mode()
