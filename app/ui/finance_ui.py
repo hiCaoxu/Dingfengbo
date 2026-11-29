@@ -12,7 +12,14 @@ from ..db.models import Account, Transaction
 from ..db.session import session_scope
 from ..icons import ACTIONS, ico
 from ..services.charts import line_chart, pie_chart
-from ..services.finance import account_balances, money, month_summary, six_month_trend, total_assets
+from ..services.finance import (
+    LIABILITY_KINDS,
+    account_balances,
+    money,
+    month_summary,
+    six_month_trend,
+    total_assets,
+)
 from ..services import budget as budget_service
 from .. import theme as th
 from .async_utils import background_section
@@ -550,6 +557,10 @@ def _render_accounts(page: ft.Page, refresh, data) -> ft.Control:
     account_cards = []
     for account in accounts:
         balance = balances.get(account.id, 0)
+        # 信用卡、借贷是负债：余额和初始金额用红色，和资产账户的绿色数字分开。
+        liability = account.kind in LIABILITY_KINDS
+        amount_color = th.DANGER if liability else th.PRIMARY
+        meta_color = th.DANGER if liability else th.TEXT_MUTED
         account_cards.append(
             card(
                 ft.Row(
@@ -561,13 +572,13 @@ def _render_accounts(page: ft.Page, refresh, data) -> ft.Control:
                                         overflow=ft.TextOverflow.ELLIPSIS),
                                 ft.Text(
                                     f"{account.kind} · 初始 {money(account.initial_balance)}",
-                                    size=th.FONT_CAPTION, color=th.TEXT_MUTED,
+                                    size=th.FONT_CAPTION, color=meta_color,
                                     max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
                             ],
                             spacing=3, expand=True,
                         ),
-                        ft.Text(money(balance), size=16, color=th.PRIMARY, weight="bold",
+                        ft.Text(money(balance), size=16, color=amount_color, weight="bold",
                                 max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                         icon_button(ACTIONS["edit"], lambda e, a=account: open_account_dialog(page, a, refresh), "编辑"),
                         icon_button(ACTIONS["delete"], lambda e, a=account.id: _delete(Account, a, page, refresh), "删除"),

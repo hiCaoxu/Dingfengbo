@@ -6,6 +6,7 @@ import unittest
 
 import flet as ft
 
+from app import theme as th
 from app.ui import finance_ui
 
 
@@ -86,6 +87,38 @@ class OverviewLayoutTests(unittest.TestCase):
         heights = {card.height for card in bottom.controls}
         self.assertEqual(heights, {210})
         self.assertTrue(all(card.expand == 1 for card in bottom.controls))
+
+
+class _Account:
+    def __init__(self, name: str, kind: str, initial: float) -> None:
+        self.id = name
+        self.name = name
+        self.kind = kind
+        self.initial_balance = initial
+
+
+class AccountAmountColorTests(unittest.TestCase):
+    def test_liability_amounts_are_red(self) -> None:
+        accounts = [
+            _Account("工资卡", "银行卡", 1000),
+            _Account("招行信用卡", "信用卡", 3000),
+            _Account("花呗", "借贷", 500),
+        ]
+        root = finance_ui._render_accounts(
+            _FakePage(),
+            lambda: None,
+            (accounts, {"工资卡": 800, "招行信用卡": 3000, "花呗": 500}),
+        )
+        cards = root.controls[1].controls
+        colors = []
+        for item in cards:
+            row = item.content.controls[0]
+            meta = row.controls[0].controls[1]
+            amount = row.controls[1]
+            colors.append((meta.color, amount.color))
+        self.assertEqual(colors[0], (th.TEXT_MUTED, th.PRIMARY))
+        self.assertEqual(colors[1], (th.DANGER, th.DANGER))
+        self.assertEqual(colors[2], (th.DANGER, th.DANGER))
 
 
 if __name__ == "__main__":
