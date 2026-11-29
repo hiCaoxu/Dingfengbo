@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import date
 
 import flet as ft
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from ..db.models import Todo
 from ..db.repo import update
 from ..db.session import session_scope
+from ..services.habits import overview as habits_overview
 from ..services.notify import notify
 from ..services.sync import mark_pending_write
 from .. import theme as th
@@ -139,24 +141,39 @@ def _run_timer(
     threading.Thread(target=worker, daemon=True).start()
 
 
+def today_focus(day: date | None = None) -> list[tuple[str, str]]:
+    """番茄钟可选对象：只含当天到期且未完成的任务，以及当天要打卡的习惯。"""
+    day = day or date.today()
+    with session_scope() as session:
+        todos = list(
+            session.scalars(
+                select(Todo)
+                .where(
+                    Todo.is_deleted.is_(False),
+                    Todo.completed.is_(False),
+                    Todo.due_date == day,
+                )
+                .order_by(Todo.due_time, Todo.id)
+            )
+        )
+    choices = [(item.id, (item.title or "未命名任务")[:40]) for item in todos]
+    for habit in habits_overview(day):
+        if not habit.get("due_today"):
+            continue
+        choices.append((habit["id"], f"习惯 · {(habit.get('name') or '未命名习惯')[:36]}"))
+    return choices
+
+
 def open_pomodoro_dialog(page: ft.Page, refresh=None):
     if _session["active"]:
         snack(page, "番茄钟正在运行，请先停止当前计时", th.ACCENT)
         return None
 
-    with session_scope() as session:
-        todos = list(
-            session.scalars(
-                select(Todo)
-                .where(Todo.is_deleted.is_(False), Todo.completed.is_(False))
-                .order_by(Todo.due_date, Todo.due_time, Todo.id)
-                .limit(50)
-            )
-        )
+    choices = today_focus()
 
-    todo_select = dropdown("关联任务（可选）", [""], "")
-    todo_select.options = [ft.dropdown.Option(key="", text="（不关联任务）")] + [
-        ft.dropdown.Option(key=item.id, text=item.title[:40]) for item in todos
+    todo_select = dropdown("今日任务 / 习惯（可选）", [""], "")
+    todo_select.options = [ft.dropdown.Option(key="", text="（不关联）")] + [
+        ft.dropdown.Option(key=item_id, text=label) for item_id, label in choices
     ]
     todo_select.width = 380
 
@@ -197,7 +214,7 @@ def open_pomodoro_dialog(page: ft.Page, refresh=None):
             return
         minutes = int((duration.value or "25 分钟").split(" ")[0])
         todo_id = todo_select.value or ""
-        title = next((item.title for item in todos if item.id == todo_id), "")
+        title = next((label for item_id, label in choices if item_id == todo_id), "")
         _session.update(
             active=True, remaining=minutes * 60, total=minutes * 60,
             run=int(_session.get("run") or 0) + 1,
