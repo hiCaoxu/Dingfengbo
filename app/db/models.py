@@ -188,6 +188,8 @@ class Note(SyncMixin, Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     content: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[str] = mapped_column(Text, default="[]")
+    # 最多置顶 3 篇，由写入时检查；这里只记这一篇是否置顶。
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Exercise(SyncMixin, Base):

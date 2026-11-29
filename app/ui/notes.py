@@ -15,6 +15,7 @@ from ..db.session import session_scope
 from ..icons import ACTIONS, ico
 from ..services.covers import is_safe_remote_url
 from ..services.markdown import highlight_lines, inline_spans, parse
+from ..services.notes import PinLimitError, toggle_pin
 from ..services.sync import mark_pending_write
 from .. import theme as th
 from .async_utils import background_section
@@ -67,8 +68,8 @@ def _flush_autosave() -> None:
     autosave.flush_now()
 
 
-def _note_snapshot(note: Note) -> tuple[str, str, str, str]:
-    """编辑页一律以数据库最新值为准（id/title/content/tags）。
+def _note_snapshot(note: Note) -> tuple[str, str, str, str, bool]:
+    """编辑页一律以数据库最新值为准（id/title/content/tags/pinned）。
 
     同步完成会触发整页刷新并重建编辑页；若用打开笔记时的对象快照渲染，
     重建就会把用户刚输入的内容覆盖回旧值——这是「写着写着内容消失」的根因。
@@ -76,8 +77,34 @@ def _note_snapshot(note: Note) -> tuple[str, str, str, str]:
     with session_scope() as session:
         fresh = session.get(Note, note.id)
         if fresh is not None:
-            return fresh.id, fresh.title, fresh.content, fresh.tags
-    return note.id, note.title, note.content, note.tags
+            return fresh.id, fresh.title, fresh.content, fresh.tags, bool(fresh.pinned)
+    return note.id, note.title, note.content, note.tags, bool(getattr(note, "pinned", False))
+
+
+def _pin_button(page: ft.Page, note_id: str, pinned: bool) -> ft.IconButton:
+    """超过 3 篇时只提示，不改变当前这篇的置顶状态。"""
+    button = ft.IconButton(
+        icon=ico("PUSH_PIN"),
+        icon_size=18,
+        icon_color=th.PRIMARY if pinned else th.TEXT_MUTED,
+        tooltip="取消置顶" if pinned else "置顶",
+    )
+
+    def toggle(_event) -> None:
+        try:
+            now = toggle_pin(note_id)
+        except PinLimitError as exc:
+            snack(page, str(exc), th.ACCENT)
+            return
+        button.icon_color = th.PRIMARY if now else th.TEXT_MUTED
+        button.tooltip = "取消置顶" if now else "置顶"
+        try:
+            button.update()
+        except Exception:
+            page.update()
+
+    button.on_click = toggle
+    return button
 
 
 def visible_editor_panes(mode: str) -> tuple[bool, bool]:
@@ -392,7 +419,7 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
     _cancel_preview_timer()
     # 先 flush 再重建：把「上一个编辑页里已输入但还没到写盘时间」的内容落库。
     _flush_autosave()
-    note_id, title_text, content_text, tags_raw = _note_snapshot(note)
+    note_id, title_text, content_text, tags_raw, pinned = _note_snapshot(note)
 
     def _write_note(key: str, snapshot: dict) -> None:
         """一次把三个字段都落库：单字段定时器会互相取消，最后一个赢，前面的改动就丢了。"""
@@ -637,6 +664,7 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
                 "编辑笔记",
                 "自动保存 · 源码、预览或并列",
                 actions=[
+                    _pin_button(page, note_id, pinned),
                     mode_row,
                     upload_button(page, insert_image, "插入图片", "选择要插入的图片"),
                     ft.TextButton("返回", on_click=go_back),
@@ -666,16 +694,22 @@ def build(page: ft.Page, refresh, on_open) -> ft.Control:
         # 列表只需 id/标题/标签与正文前 80 字，不加载整篇 content。
         with session_scope() as session:
             return session.execute(
-                select(Note.id, Note.title, Note.tags, func.substr(Note.content, 1, 80))
+                select(
+                    Note.id,
+                    Note.title,
+                    Note.tags,
+                    func.substr(Note.content, 1, 80),
+                    Note.pinned,
+                )
                 .where(Note.is_deleted.is_(False))
-                .order_by(Note.id.desc())
+                .order_by(Note.pinned.desc(), Note.id.desc())
             ).all()
 
     return background_section(page, load, lambda records: _render(page, refresh, on_open, records))
 
 
 def _render(page: ft.Page, refresh, on_open, records) -> ft.Control:
-    tag_paths = _collect_tag_paths([tags for _id, _title, tags, _snippet in records])
+    tag_paths = _collect_tag_paths([tags for _id, _title, tags, _snippet, _pinned in records])
     tree = _build_tag_tree(tag_paths)
 
     def open_note(note_id: str) -> None:
@@ -767,6 +801,14 @@ def _render(page: ft.Page, refresh, on_open, records) -> ft.Control:
     def delete_note(note_id: str) -> None:
         delete_with_confirm(page, Note, note_id, refresh, "确定删除该笔记？")
 
+    def pin_and_refresh(note_id: str) -> None:
+        try:
+            toggle_pin(note_id)
+        except PinLimitError as exc:
+            snack(page, str(exc), th.ACCENT)
+            return
+        refresh()
+
     rows = [
         ft.ListTile(
             title=ft.Text(title, size=th.FONT_CARD_TITLE, color=th.TEXT, weight="bold",
@@ -776,12 +818,25 @@ def _render(page: ft.Page, refresh, on_open, records) -> ft.Control:
                 size=th.FONT_CAPTION, color=th.TEXT_MUTED,
                 overflow=ft.TextOverflow.ELLIPSIS,
             ),
-            trailing=icon_button(
-                ACTIONS["delete"], lambda e, i=note_id: delete_note(i), "删除"
+            trailing=ft.Row(
+                [
+                    ft.IconButton(
+                        icon=ico("PUSH_PIN"),
+                        icon_size=18,
+                        icon_color=th.PRIMARY if pinned else th.TEXT_MUTED,
+                        tooltip="取消置顶" if pinned else "置顶",
+                        on_click=lambda e, i=note_id: pin_and_refresh(i),
+                    ),
+                    icon_button(
+                        ACTIONS["delete"], lambda e, i=note_id: delete_note(i), "删除"
+                    ),
+                ],
+                spacing=0,
+                tight=True,
             ),
             on_click=lambda e, note_id=note_id: open_note(note_id),
         )
-        for note_id, title, _tags, snippet in filtered
+        for note_id, title, _tags, snippet, pinned in filtered
     ]
 
     return ft.Column(

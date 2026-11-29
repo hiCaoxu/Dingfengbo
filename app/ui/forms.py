@@ -49,6 +49,7 @@ from ..db.session import session_scope
 from ..icons import ico
 from ..services.ai.client import AIConfigError, chat
 from ..services.ai.provider import AIError
+from ..services.notes import PinLimitError, ensure_pin_slot
 from ..services.todo_views import normalize_priority
 from ..services.dates import (
     diary_title,
@@ -646,12 +647,29 @@ def open_note_dialog(page: ft.Page, note: Note | None = None, on_done: Callable 
     title = form_field("标题 *", note.title if note else "")
     tags = form_field("标签（逗号分隔）", tags_text(note.tags) if note else "")
     content = form_field("Markdown 正文", note.content if note else "", multiline=True)
+    pinned = ft.Checkbox(
+        label="置顶（最多 3 篇）",
+        value=bool(note.pinned) if note else False,
+        label_style=th.checkbox_label_style(),
+    )
 
     def save(_):
         if not (title.value or "").strip():
             snack(page, "请填写标题", th.ACCENT)
             return
-        fields = dict(title=title.value.strip(), tags=_tags(tags.value or ""), content=content.value or "")
+        want_pin = bool(pinned.value)
+        if want_pin:
+            try:
+                ensure_pin_slot(note.id if note else None)
+            except PinLimitError as exc:
+                snack(page, str(exc), th.ACCENT)
+                return
+        fields = dict(
+            title=title.value.strip(),
+            tags=_tags(tags.value or ""),
+            content=content.value or "",
+            pinned=want_pin,
+        )
         if not _save_or_alert(page, Note, note.id if note else None, fields):
             return
         mark_pending_write()
@@ -660,7 +678,7 @@ def open_note_dialog(page: ft.Page, note: Note | None = None, on_done: Callable 
     dialog = modal(
         page,
         "编辑笔记" if note else "新增笔记",
-        ft.Column([title, tags, content], spacing=10, tight=True),
+        ft.Column([title, tags, content, pinned], spacing=10, tight=True),
         [ft.TextButton("取消", on_click=lambda e: _close_and_refresh(page, dialog, None)), primary_button("保存", save)],
         width=640,
     )

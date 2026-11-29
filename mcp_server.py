@@ -205,7 +205,7 @@ def write_diary(content: str, day: str = "") -> str:
 
 
 def list_notes(limit: int = 30) -> str:
-    """最近更新的笔记标题，不含正文。"""
+    """笔记标题，不含正文。置顶的排在前面，其余按最近更新。"""
     _ready()
     rows = records.list_notes()[: max(1, min(int(limit), 100))]
     return _dump({"notes": rows})

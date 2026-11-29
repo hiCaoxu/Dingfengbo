@@ -301,9 +301,29 @@ def main(page: ft.Page) -> None:
                     if content.strip()
                     else ft.Text("（空）", size=th.FONT_BODY, color=th.TEXT_MUTED)
                 )
+                def pin_open_note(_event) -> None:
+                    try:
+                        records.toggle_note_pin(note["id"])
+                    except Exception as exc:
+                        fail(exc)
+                        return
+                    render()
+
                 return ft.Column(
                     [
-                        ft.TextButton("返回", on_click=lambda _event: _close_note()),
+                        ft.Row(
+                            [
+                                ft.TextButton("返回", on_click=lambda _event: _close_note()),
+                                ft.IconButton(
+                                    icon=ico("PUSH_PIN"),
+                                    icon_size=18,
+                                    icon_color=th.PRIMARY if note["pinned"] else th.TEXT_MUTED,
+                                    tooltip="取消置顶" if note["pinned"] else "置顶",
+                                    on_click=pin_open_note,
+                                ),
+                            ],
+                            spacing=0,
+                        ),
                         ft.Text(note["title"], size=th.FONT_PAGE_TITLE, color=th.TEXT, weight="bold"),
                         body,
                     ],
@@ -313,11 +333,32 @@ def main(page: ft.Page) -> None:
         notes = records.list_notes()
         if not notes:
             return _page_column([ft.Text("还没有笔记。在电脑上写好后，同步即可在这里阅读。", color=th.TEXT_MUTED)])
+
+        def pin_note(note_id: str) -> None:
+            try:
+                records.toggle_note_pin(note_id)
+            except Exception as exc:
+                fail(exc)
+                return
+            render()
+
         return _page_column(
             [
-                ft.TextButton(
-                    item["title"],
-                    on_click=lambda _event, note_id=item["id"]: _open_note(note_id),
+                ft.Row(
+                    [
+                        ft.IconButton(
+                            icon=ico("PUSH_PIN"),
+                            icon_size=18,
+                            icon_color=th.PRIMARY if item["pinned"] else th.TEXT_MUTED,
+                            tooltip="取消置顶" if item["pinned"] else "置顶",
+                            on_click=lambda _event, note_id=item["id"]: pin_note(note_id),
+                        ),
+                        ft.TextButton(
+                            item["title"],
+                            on_click=lambda _event, note_id=item["id"]: _open_note(note_id),
+                        ),
+                    ],
+                    spacing=0,
                 )
                 for item in notes
             ]

@@ -22,6 +22,7 @@ from ..db.models import (
 from ..db.repo import create, update
 from ..db.session import session_scope
 from ..services.dates import diary_title, parse_entry_date, parse_hours
+from ..services.notes import PinLimitError, toggle_pin
 from ..services.diary import ensure_diary
 from ..services.health import calorie_of, estimate_exercise_calories, latest_weight_kg
 from ..services.sync import mark_pending_write
@@ -145,9 +146,19 @@ def list_notes() -> list[dict]:
         rows = session.scalars(
             select(Note)
             .where(Note.owner_id == "local", Note.is_deleted.is_(False))
-            .order_by(Note.updated_at.desc())
+            .order_by(Note.pinned.desc(), Note.updated_at.desc())
         ).all()
-        return [{"id": row.id, "title": row.title or "无标题"} for row in rows]
+        return [
+            {"id": row.id, "title": row.title or "无标题", "pinned": bool(row.pinned)}
+            for row in rows
+        ]
+
+
+def toggle_note_pin(note_id: str) -> bool:
+    try:
+        return toggle_pin(note_id)
+    except PinLimitError as exc:
+        raise RecordError(str(exc)) from exc
 
 
 def read_note(note_id: str) -> dict | None:
@@ -155,7 +166,12 @@ def read_note(note_id: str) -> dict | None:
         row = session.get(Note, note_id)
         if row is None or row.is_deleted:
             return None
-        return {"id": row.id, "title": row.title or "无标题", "content": row.content or ""}
+        return {
+            "id": row.id,
+            "title": row.title or "无标题",
+            "content": row.content or "",
+            "pinned": bool(row.pinned),
+        }
 
 
 def save_exercise(
