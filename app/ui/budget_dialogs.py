@@ -38,6 +38,8 @@ EXPENSE_CATEGORIES = [
     "餐饮", "交通", "购物", "居住", "娱乐", "医疗", "教育", "通讯", "人情", "其他",
 ]
 INCOME_CATEGORIES = ["工资", "奖金", "理财", "兼职", "礼金", "报销", "其他"]
+_RULE_KIND_LABELS = {"expense": "支出", "income": "收入", "transfer": "转账"}
+_RULE_KIND_CODES = {label: code for code, label in _RULE_KIND_LABELS.items()}
 
 
 def _accounts() -> list[Account]:
@@ -140,14 +142,39 @@ def open_rule_form(page: ft.Page, rule=None, on_done=None) -> ft.AlertDialog:
 
     name = form_field("名称 *", rule.name if rule else "")
     amount = form_field("金额", f"{float(rule.amount):g}" if rule else "", width=140)
-    kind = dropdown("类型", ["支出", "收入"], "收入" if rule and rule.kind == "income" else "支出",
-                    width=120)
+    kind = dropdown(
+        "类型",
+        ["支出", "收入", "转账"],
+        _RULE_KIND_LABELS.get(rule.kind, "支出") if rule else "支出",
+        width=120,
+    )
     category = dropdown("分类", EXPENSE_CATEGORIES + INCOME_CATEGORIES,
                         (rule.category if rule and rule.category else "居住"), width=140)
     period = dropdown("周期", ["每月", "每周"],
                       "每周" if rule and rule.period == "week" else "每月", width=120)
     day = form_field("执行日（1-31 或周几 1-7）", str(rule.day) if rule else "1", width=200)
     account = dropdown("账户", list(account_options) or ["（无账户）"], current_account, width=220)
+    current_to = next(
+        (label for label, value in account_options.items() if rule and value == rule.to_account_id),
+        None,
+    )
+    if current_to is None:
+        source_id = account_options.get(current_account or "", "")
+        current_to = next(
+            (label for label, value in account_options.items() if value != source_id),
+            default_account,
+        )
+    to_account = dropdown("转入账户", list(account_options) or ["（无账户）"], current_to, width=220)
+
+    def apply_kind(_=None) -> None:
+        transfer = kind.value == "转账"
+        category.visible = not transfer
+        to_account.visible = transfer
+        if _ is not None:
+            page.update()
+
+    apply_kind()
+    kind.on_select = apply_kind
     active = ft.Checkbox(label="启用", value=bool(rule.active) if rule else True,
                          label_style=th.checkbox_label_style())
     note = form_field("备注", rule.note if rule else "")
@@ -180,14 +207,20 @@ def open_rule_form(page: ft.Page, rule=None, on_done=None) -> ft.AlertDialog:
         # 按周期夹取：每周只能 1-7（旧实现一律夹到 31，周规则会存进 day=20 这种非法值）
         day_value = max(1, min(day_max, day_value))
         account_id = account_options.get(account.value or "", "")
+        kind_code = _RULE_KIND_CODES.get(kind.value or "", "expense")
+        to_account_id = account_options.get(to_account.value or "", "") if kind_code == "transfer" else ""
+        if kind_code == "transfer" and (not to_account_id or to_account_id == account_id):
+            snack(page, "转账需要选择两个不同账户", th.ACCENT)
+            return
         try:
             budget_service.save_rule(
                 rule.id if rule else None,
                 name=title,
                 amount=value,
-                kind="income" if kind.value == "收入" else "expense",
-                category=category.value or "",
+                kind=kind_code,
+                category="转账" if kind_code == "transfer" else (category.value or ""),
                 account_id=account_id,
+                to_account_id=to_account_id,
                 period="week" if is_week else "month",
                 day=day_value,
                 active=bool(active.value),
@@ -207,7 +240,7 @@ def open_rule_form(page: ft.Page, rule=None, on_done=None) -> ft.AlertDialog:
         ft.Column(
             [
                 name,
-                ft.Row([amount, kind, category], spacing=12),
+                ft.Row([amount, kind, category, to_account], spacing=12),
                 ft.Row([period, day, account], spacing=12),
                 active,
                 note,
@@ -245,6 +278,7 @@ def open_recurring_dialog(page: ft.Page, refresh) -> ft.AlertDialog:
                                             color=th.TEXT, weight="bold",
                                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                                     ft.Text(
+                                        f"{_RULE_KIND_LABELS.get(rule.kind, '支出')} "
                                         f"{money(rule.amount)} · "
                                         f"{'每周' if rule.period == 'week' else '每月'} "
                                         f"{(f'周{rule.day}' if rule.period == 'week' else rule.day)} 日 · "

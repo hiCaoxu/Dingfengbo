@@ -289,10 +289,12 @@ class RecurringRule(SyncMixin, Base):
     __tablename__ = "recurring_rules"
 
     name: Mapped[str] = mapped_column(String(120), nullable=False)
-    kind: Mapped[str] = mapped_column(String(16), default="expense")  # income/expense
+    kind: Mapped[str] = mapped_column(String(16), default="expense")  # income/expense/transfer
     amount: Mapped[float] = mapped_column(Money, default=0)
     category: Mapped[str] = mapped_column(String(40), default="")
     account_id: Mapped[str] = mapped_column(String(36), default="")
+    # 仅转账使用：转入账户。支出/收入留空。
+    to_account_id: Mapped[str] = mapped_column(String(36), default="")
     period: Mapped[str] = mapped_column(String(8), default="month")  # month/week
     day: Mapped[int] = mapped_column(Integer, default=1)  # 月内日号（1-31）或周内（1=周一）
     next_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)

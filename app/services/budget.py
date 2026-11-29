@@ -270,9 +270,25 @@ def generate_due(today: date | None = None) -> int:
             )
         )
         for rule in rows:
-            account_id = rule.account_id or (fallback_account.id if fallback_account else "")
-            if not account_id:
-                continue
+            kind = rule.kind or "expense"
+            to_account_id = (rule.to_account_id or "").strip()
+            if kind == "transfer":
+                source = session.get(Account, rule.account_id) if rule.account_id else None
+                target = session.get(Account, to_account_id) if to_account_id else None
+                # 缺账户或转出转入是同一个，先不生成，也不推进日期，等规则改对后再补。
+                if (
+                    source is None
+                    or target is None
+                    or source.is_deleted
+                    or target.is_deleted
+                    or source.id == target.id
+                ):
+                    continue
+                account_id = source.id
+            else:
+                account_id = rule.account_id or (fallback_account.id if fallback_account else "")
+                if not account_id:
+                    continue
             guard = 0
             while rule.next_date and rule.next_date <= today and guard < MAX_CATCH_UP:
                 due = rule.next_date
@@ -283,10 +299,11 @@ def generate_due(today: date | None = None) -> int:
                         session,
                         Transaction,
                         id=record_id,
-                        kind=rule.kind or "expense",
+                        kind=kind,
                         amount=to_float(rule.amount),
-                        category=rule.category or "",
+                        category="转账" if kind == "transfer" else (rule.category or ""),
                         account_id=account_id,
+                        to_account_id=to_account_id if kind == "transfer" else None,
                         date=due,
                         note=f"[周期] {rule.name}",
                     )
@@ -317,6 +334,7 @@ def save_rule(
     day: int,
     active: bool,
     note: str = "",
+    to_account_id: str = "",
 ) -> None:
     with session_scope() as session:
         if rule_id:
@@ -329,6 +347,7 @@ def save_rule(
                 kind=kind,
                 category=category,
                 account_id=account_id,
+                to_account_id=to_account_id if kind == "transfer" else "",
                 period=period,
                 day=day,
                 active=active,
@@ -348,6 +367,7 @@ def save_rule(
                 kind=kind,
                 category=category,
                 account_id=account_id,
+                to_account_id=to_account_id if kind == "transfer" else "",
                 period=period,
                 day=day,
                 active=active,
