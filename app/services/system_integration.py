@@ -133,14 +133,6 @@ def start_tray(page, on_quit=None) -> bool:
     def show_window(icon=None, item=None):
         _schedule(lambda: _show(page))
 
-    def show_sticky(icon=None, item=None):
-        def open_note() -> None:
-            from ..ui.sticky import open_sticky
-
-            open_sticky()
-
-        _schedule(open_note)
-
     def sync_now(icon=None, item=None):
         _schedule(lambda: _sync(page))
 
@@ -152,7 +144,6 @@ def start_tray(page, on_quit=None) -> bool:
 
     menu = pystray.Menu(
         pystray.MenuItem("显示主窗口", show_window, default=True),
-        pystray.MenuItem("桌面便签", show_sticky),
         pystray.MenuItem("立即同步", sync_now),
         pystray.MenuItem("退出", quit_app),
     )

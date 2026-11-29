@@ -51,16 +51,8 @@ from .widgets import (
     icon_button,
     page_header,
     primary_button,
-    snack,
     tag_chip,
 )
-
-
-def _open_sticky(page: ft.Page) -> None:
-    from .sticky import open_sticky
-
-    if open_sticky() == "already":
-        snack(page, "便签已经在桌面上", th.PRIMARY)
 
 logger = logging.getLogger(__name__)
 
@@ -640,11 +632,6 @@ def _render(page: ft.Page, refresh, data) -> ft.Control:
                         "番茄钟",
                         lambda e: open_pomodoro_dialog(page, refresh),
                         ACTIONS["timer"],
-                    ),
-                    primary_button(
-                        "便签",
-                        lambda e: _open_sticky(page),
-                        "STICKY_NOTE_2",
                     ),
                     primary_button(
                         "新增任务",

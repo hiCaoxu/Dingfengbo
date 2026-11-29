@@ -664,13 +664,6 @@ def main(page: ft.Page) -> None:
 
 
 def run() -> None:
-    import sys
-
-    if "--sticky" in sys.argv:
-        from .ui.sticky import run_sticky
-
-        run_sticky()
-        return
     if hasattr(ft, "run"):
         ft.run(main)
     else:
