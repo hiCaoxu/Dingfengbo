@@ -217,14 +217,20 @@ def build_panel(page: ft.Page, refresh) -> ft.Control:
 
 
 def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
-    """纯渲染版本：任务页把习惯数据与任务一起查出来，避免嵌套后台加载。"""
-    today = date.today()
-    done_count = sum(1 for item in items if item["done_today"])
-    pending = [item["name"] for item in items if not item["done_today"]]
+    """纯渲染版本：任务页把习惯数据与任务一起查出来，避免嵌套后台加载。
 
-    def toggle(habit_id: str, done: bool) -> None:
+    窄栏只列「今天该打、还没打」的习惯；打卡后立刻从列表消失。
+    """
+    today = date.today()
+    # due_today 兼容尚未升级的数据层：缺省视为今天该打。
+    due_items = [item for item in items if item.get("due_today", True)]
+    done_count = sum(1 for item in due_items if item["done_today"])
+    pending_items = [item for item in due_items if not item["done_today"]]
+    pending = [item["name"] for item in pending_items]
+
+    def check(habit_id: str) -> None:
         try:
-            check_in(habit_id, today, not done)
+            check_in(habit_id, today, True)
         except Exception:
             logger.exception("习惯打卡失败")
             snack(page, "打卡失败，详见日志", th.ACCENT)
@@ -232,7 +238,7 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
         refresh()
 
     rows: list[ft.Control] = []
-    for item in items:
+    for item in pending_items:
         on_target = item["week_done"] >= item["target_per_week"]
         rows.append(
             ft.Container(
@@ -241,8 +247,8 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                         ft.Row(
                             [
                                 ft.Checkbox(
-                                    value=item["done_today"],
-                                    on_change=lambda e, hid=item["id"], d=item["done_today"]: toggle(hid, d),
+                                    value=False,
+                                    on_change=lambda e, hid=item["id"]: check(hid),
                                 ),
                                 ft.Text(
                                     item["name"], size=12, color=th.TEXT, weight="bold",
@@ -295,11 +301,14 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
             )
         )
 
-    body: ft.Control = (
-        ft.ListView(rows, spacing=6, padding=0, expand=True)
-        if rows
-        else empty("还没有习惯。加一个「每天阅读 30 分钟」之类的小目标。")
-    )
+    if rows:
+        body: ft.Control = ft.ListView(rows, spacing=6, padding=0, expand=True)
+    elif not items:
+        body = empty("还没有习惯。加一个「每天阅读 30 分钟」之类的小目标。")
+    elif not due_items:
+        body = empty("今天没有安排打卡的习惯")
+    else:
+        body = empty("今天全部打卡完成")
 
     return card(
         ft.Column(
@@ -309,16 +318,11 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                         ft.Text("习惯", size=th.FONT_CARD_TITLE, color=th.TEXT,
                                 weight="bold"),
                         ft.Text(
-                            f"{done_count}/{len(items)}" if items else "0",
+                            f"{done_count}/{len(due_items)}" if due_items else "0",
                             size=th.FONT_CAPTION,
-                            color=th.PRIMARY if items and done_count == len(items) else th.TEXT_MUTED,
+                            color=th.PRIMARY if due_items and done_count == len(due_items) else th.TEXT_MUTED,
                         ),
                         ft.Container(expand=True),
-                        primary_button(
-                            "新增习惯",
-                            lambda e: open_habit_dialog(page, None, refresh),
-                            ACTIONS["add"],
-                        ),
                     ],
                     spacing=6,
                 ),
@@ -327,7 +331,7 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                 ft.Text(
                     "待打卡：" + "、".join(pending[:3]) + ("…" if len(pending) > 3 else "")
                     if pending
-                    else "今天全部打卡完成",
+                    else ("今天没有安排打卡" if items and not due_items else "今天全部打卡完成"),
                     size=th.FONT_CAPTION,
                     color=th.TEXT_MUTED,
                     max_lines=2,

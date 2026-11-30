@@ -16,6 +16,7 @@ from ..icons import ACTIONS
 from ..services.finance import money
 from ..services.habits import check_in
 from ..services.todo_views import priority_label
+from .forms import open_quick_action
 from .widgets import card, empty, equal_height_row, primary_button, snack
 
 logger = logging.getLogger(__name__)
@@ -199,7 +200,6 @@ def render(
                 ft.Container(expand=True),
                 ft.Row(
                     [
-                        primary_button("记录锻炼", lambda e: navigate("health"), "FITNESS_CENTER_OUTLINED"),
                         ft.TextButton("查看健康", on_click=lambda e: navigate("health")),
                     ],
                     spacing=4,
@@ -234,7 +234,11 @@ def render(
                 ft.Container(expand=True),
                 ft.Row(
                     [
-                        primary_button("记一笔", lambda e: navigate("finance"), "PAYMENTS_OUTLINED"),
+                        primary_button(
+                            "记一笔",
+                            lambda e: open_quick_action(page, "finance", refresh),
+                            "PAYMENTS_OUTLINED",
+                        ),
                         ft.TextButton("记账概览", on_click=lambda e: navigate("finance")),
                     ],
                     spacing=4,

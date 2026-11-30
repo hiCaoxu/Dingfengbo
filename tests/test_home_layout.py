@@ -143,6 +143,26 @@ class FocusActionTests(unittest.TestCase):
         icons = [node for node in _walk(button) if isinstance(node, ft.Icon)]
         self.assertEqual(icons, [])
 
+    def test_health_card_has_no_exercise_shortcut(self) -> None:
+        texts = [node.value for node in _walk(self.control) if isinstance(node, ft.Text)]
+        self.assertNotIn("记录锻炼", texts)
+        source = inspect.getsource(focus.render)
+        self.assertNotIn('primary_button("记录锻炼"', source)
+        self.assertIn('ft.TextButton("查看健康"', source)
+
+    def test_record_expense_opens_dialog_instead_of_navigating(self) -> None:
+        navigated: list[str] = []
+        control = focus.render(
+            _FakePage(), lambda: None, self.data,
+            lambda day: None, lambda note: None, navigated.append,
+        )
+        button = _button_labeled(control, "记一笔")
+        self.assertIsNotNone(button)
+        source = inspect.getsource(focus.render)
+        self.assertIn('open_quick_action(page, "finance", refresh)', source)
+        self.assertNotIn('navigate("finance")', source.split("记一笔", 1)[1].split("记账概览", 1)[0])
+        self.assertEqual(navigated, [])
+
     def test_habit_manage_uses_primary_background(self) -> None:
         button = _button_labeled(self.control, "管理")
         self.assertIsNotNone(button)

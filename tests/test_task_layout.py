@@ -121,8 +121,9 @@ class TaskPageLayoutTests(unittest.TestCase):
         right = self.build().controls[2]
         texts = [c.value for c in walk(right) if isinstance(c, ft.Text)]
         self.assertIn("习惯", texts)
-        self.assertIn("阅读", texts)
-        self.assertIn("今天全部打卡完成", texts)  # 样本里今天的习惯已打卡
+        # 样本里今天的习惯已打卡：列表不再显示名称，只留完成提示
+        self.assertNotIn("阅读", texts)
+        self.assertIn("今天全部打卡完成", texts)
         # 右侧只有一个卡片，且撑满整列高度
         self.assertEqual(right.controls[0].expand, 1)
 
