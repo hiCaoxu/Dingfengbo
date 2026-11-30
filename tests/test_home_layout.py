@@ -15,7 +15,7 @@ from app.main import SLOGAN, SLOGAN_DAILY, slogan_metrics
 from app.services.focus import today_focus
 from app.ui import focus
 
-from tests.helpers import reset_db
+from tests.helpers import reset_db, seed
 
 
 class _FakePage:
@@ -149,6 +149,17 @@ class FocusActionTests(unittest.TestCase):
         source = inspect.getsource(focus.render)
         self.assertNotIn('primary_button("记录锻炼"', source)
         self.assertIn('ft.TextButton("查看健康"', source)
+
+    def test_habit_card_hides_checked_in_habits(self) -> None:
+        """已打卡习惯不再出现；样本里「阅读」今天已打完。"""
+        seed()
+        control = focus.render(
+            _FakePage(), lambda: None, today_focus(date.today()),
+            lambda day: None, lambda note: None, lambda key: None,
+        )
+        texts = [node.value for node in _walk(control) if isinstance(node, ft.Text)]
+        self.assertNotIn("阅读", texts)
+        self.assertIn("今天全部打卡完成", texts)
 
     def test_record_expense_opens_dialog_instead_of_navigating(self) -> None:
         navigated: list[str] = []

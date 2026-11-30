@@ -109,6 +109,18 @@ class LifeServiceTests(unittest.TestCase):
         self.assertEqual(titles[:2], ["年底的目标", "本月目标"])
         self.assertEqual(set(titles[2:]), {"没定日子", "无日期"})
 
+    def test_on_this_day_matches_diary_history_window(self) -> None:
+        selected = date(2026, 11, 30)
+        life.add_event("无日期")
+        life.add_event("当年同日", target_date=date(2026, 11, 30))
+        life.add_event("去年同日", target_date=date(2025, 11, 30))
+        life.add_event("五年前同日", target_date=date(2021, 11, 30))
+        life.add_event("六年前同日", target_date=date(2020, 11, 30))
+        life.add_event("去年别日", target_date=date(2025, 11, 29))
+
+        titles = [row["title"] for row in life.on_this_day(selected)]
+        self.assertEqual(titles, ["去年同日", "五年前同日"])
+
 
 class DiaryLayoutTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -247,6 +259,26 @@ class DiaryLayoutTests(unittest.TestCase):
         _, _, life_panel = self._row().controls
         texts = [c.value for c in walk(life_panel) if isinstance(c, ft.Text)]
         self.assertIn("还没有目标，先写下第一件", texts)
+
+    def test_history_section_lists_life_events_with_diaries(self) -> None:
+        payload = _payload()
+        payload["main"] = (
+            2026,
+            11,
+            set(),
+            [
+                {"kind": "diary", "date": date(2024, 11, 30), "title": ""},
+                {"kind": "life", "date": date(2023, 11, 30), "title": "入职"},
+            ],
+        )
+        view = diary._render(self.page, lambda: None, payload)
+        calendar = view.controls[1].controls[0]
+        texts = [c.value for c in walk(calendar) if isinstance(c, ft.Text)]
+        self.assertIn("历史上的今天", texts)
+        buttons = [c for c in walk(calendar) if isinstance(c, ft.TextButton)]
+        button_labels = [b.content for b in buttons]
+        self.assertIn("2024年11月30日", button_labels)
+        self.assertIn("2023年11月30日 · 入职", button_labels)
 
 
 if __name__ == "__main__":

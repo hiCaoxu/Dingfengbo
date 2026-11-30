@@ -17,12 +17,12 @@ from ..icons import ACTIONS
 from ..services import life
 from ..services.dates import diary_title, iso_week, month_grid, shift_month
 from ..services.diary import ensure_diary
+from ..services.life import HISTORY_YEARS
 from ..services.sync import mark_pending_write
 from .. import theme as th
 from .async_utils import background_section
 from . import autosave
 from .state import state
-from .uploads import upload_button
 from .widgets import (
     card,
     confirm,
@@ -139,15 +139,6 @@ def _editor(page: ft.Page, data: dict, refresh) -> ft.Control:
         ),
         expand=True,
     )
-    def insert_image(url: str) -> None:
-        text = field.value or ""
-        separator = "\n" if text and not text.endswith("\n") else ""
-        field.value = f"{text}{separator}![]({url})\n"
-        # 先同步待保存缓冲再 flush：否则重建时 _editor 会用缓冲里的旧正文覆盖新图。
-        _schedule_save(diary_id, field.value, day)
-        flush_pending_save()
-        # 重建卡片，让下方配图区立刻出现新图片
-        refresh()
 
     images = _IMAGE_RE.findall(content or "")
     image_strip = (
@@ -175,7 +166,6 @@ def _editor(page: ft.Page, data: dict, refresh) -> ft.Control:
                         ft.Container(width=7, height=7, bgcolor=th.PRIMARY if has_diary else th.DIVIDER, border_radius=4),
                         ft.Text("有日记" if has_diary else "暂无日记", size=th.FONT_CAPTION,
                                 color=th.PRIMARY if has_diary else th.TEXT_MUTED),
-                        upload_button(page, insert_image, "插入图片", "选择要插入的图片"),
                     ],
                     spacing=6,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -307,13 +297,17 @@ def _life_panel(page: ft.Page, refresh, events: list[dict]) -> ft.Control:
     )
 
 
-def _month_query() -> tuple[int, int, set[date], list[date]]:
-    """月历视图的数据查询（后台线程执行）：只取日期与正文长度，不加载 content。"""
+def _month_query() -> tuple[int, int, set[date], list[dict]]:
+    """月历视图的数据查询（后台线程执行）：只取日期与正文长度，不加载 content。
+
+    「历史上的今天」同时收纳往年同日日记与人生大事，规则一致：选中年往前
+    ``HISTORY_YEARS`` 年、按月日匹配、倒序。
+    """
     year, month = _state["year"], _state["month"]
     selected = _state["selected"]
     start = date(year, month, 1)
     end = date(*shift_month(year, month, 1), 1)
-    history_start = date(selected.year - 5, 1, 1)
+    history_start = date(selected.year - HISTORY_YEARS, 1, 1)
     history_end = date(selected.year, 1, 1)
     with session_scope() as session:
         month_rows = session.execute(
@@ -323,17 +317,33 @@ def _month_query() -> tuple[int, int, set[date], list[date]]:
                 Diary.date < end,
             )
         ).all()
-        history_rows = session.scalars(
-            select(Diary.date).where(
-                Diary.is_deleted.is_(False),
-                Diary.date >= history_start,
-                Diary.date < history_end,
-                func.strftime("%m-%d", Diary.date) == selected.strftime("%m-%d"),
-                func.length(Diary.content) > 0,
-            ).order_by(Diary.date.desc())
-        ).all()
+        diary_days = list(
+            session.scalars(
+                select(Diary.date).where(
+                    Diary.is_deleted.is_(False),
+                    Diary.date >= history_start,
+                    Diary.date < history_end,
+                    func.strftime("%m-%d", Diary.date) == selected.strftime("%m-%d"),
+                    func.length(Diary.content) > 0,
+                ).order_by(Diary.date.desc())
+            ).all()
+        )
+    life_events = life.on_this_day(selected)
+    history: list[dict] = [
+        {"kind": "diary", "date": day, "title": ""} for day in diary_days
+    ]
+    history.extend(
+        {
+            "kind": "life",
+            "date": event["target_date"],
+            "title": event["title"],
+        }
+        for event in life_events
+        if event.get("target_date") is not None
+    )
+    history.sort(key=lambda item: item["date"], reverse=True)
     has_content = {day for day, length in month_rows if (length or 0) > 0}
-    return year, month, has_content, list(history_rows)
+    return year, month, has_content, history
 
 
 def _month_view(refresh, data) -> ft.Control:
@@ -381,16 +391,27 @@ def _month_view(refresh, data) -> ft.Control:
                     ) if in_month else None,
                 )
             )
+
+    def history_label(item: dict) -> str:
+        day = item["date"]
+        label = f"{day.year}年{day.month}月{day.day}日"
+        if item["kind"] == "life" and item.get("title"):
+            return f"{label} · {item['title']}"
+        return label
+
     history_section = ft.Column(
         [
             ft.Text("历史上的今天", size=th.FONT_CARD_TITLE, color=th.TEXT, weight="bold"),
             *(
                 [
                     ft.TextButton(
-                        f"{day.year}年{day.month}月{day.day}日",
-                        on_click=lambda e, dd=day: (_state.__setitem__("selected", dd), refresh()),
+                        history_label(item),
+                        on_click=lambda e, dd=item["date"]: (
+                            _state.__setitem__("selected", dd),
+                            refresh(),
+                        ),
                     )
-                    for day in history
+                    for item in history
                 ]
                 if history
                 else [ft.Text("暂无", size=th.FONT_CAPTION, color=th.TEXT_MUTED)]

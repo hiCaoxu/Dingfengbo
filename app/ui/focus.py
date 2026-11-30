@@ -83,15 +83,19 @@ def render(
     from .pomodoro import open_pomodoro_dialog
 
     budget = data["budget"]
-    habits = data["habits"]
-    pending_habits = data["habits_pending"]
+    # 与任务页习惯栏一致：只列今天该打、还没打的；打卡后刷新即消失。
+    habits = [
+        item
+        for item in data["habits"]
+        if item.get("due_today", True) and not item["done_today"]
+    ]
 
     def open_today_diary(_=None) -> None:
         on_open_diary(date.today())
 
-    def do_check_in(habit_id: str, done: bool = True) -> None:
+    def do_check_in(habit_id: str) -> None:
         try:
-            check_in(habit_id, date.today(), done)
+            check_in(habit_id, date.today(), True)
         except Exception:
             logger.exception("习惯打卡失败")
             snack(page, "打卡失败，详见日志", th.ACCENT)
@@ -255,13 +259,12 @@ def render(
 
     habit_controls: list[ft.Control] = []
     for item in habits[:5]:
-        done = item["done_today"]
         habit_controls.append(
             ft.Row(
                 [
                     ft.Checkbox(
-                        value=done,
-                        on_change=lambda e, hid=item["id"]: do_check_in(hid, bool(e.control.value)),
+                        value=False,
+                        on_change=lambda e, hid=item["id"]: do_check_in(hid),
                     ),
                     ft.Text(item["name"], size=th.FONT_BODY, color=th.TEXT, expand=True,
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
@@ -272,9 +275,8 @@ def render(
                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                     ),
                     ft.TextButton(
-                        "已打卡" if done else "打卡",
-                        on_click=None if done else (lambda e, hid=item["id"]: do_check_in(hid)),
-                        disabled=done,
+                        "打卡",
+                        on_click=lambda e, hid=item["id"]: do_check_in(hid),
                     ),
                 ],
                 spacing=6,
@@ -282,7 +284,12 @@ def render(
             )
         )
     if not habit_controls:
-        habit_controls = [empty("还没有习惯，先去「习惯」模块添加")]
+        if not data["habits"]:
+            habit_controls = [empty("还没有习惯，先去「习惯」模块添加")]
+        elif any(item.get("due_today", True) for item in data["habits"]):
+            habit_controls = [empty("今天全部打卡完成")]
+        else:
+            habit_controls = [empty("今天没有安排打卡的习惯")]
 
     habit_card = card(
         ft.Column(habit_controls, spacing=6, scroll=ft.ScrollMode.AUTO, expand=True),

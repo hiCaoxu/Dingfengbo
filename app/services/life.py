@@ -10,7 +10,7 @@ import logging
 from datetime import date
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..db.models import LifeEvent
 from ..db.repo import create, soft_delete, update
@@ -21,6 +21,8 @@ from .sync import mark_pending_write
 logger = logging.getLogger(__name__)
 
 MAX_TITLE = 15  # 一行放下，不缩成两行
+# 与日记「历史上的今天」同一窗口：选中年往前 5 年，不含选中年当年。
+HISTORY_YEARS = 5
 
 
 def _row(event: LifeEvent) -> dict[str, Any]:
@@ -56,6 +58,30 @@ def list_events() -> list[dict[str, Any]]:
                 LifeEvent.target_date.desc(),
                 LifeEvent.created_at.desc(),
             )
+        ).all()
+        return [_row(event) for event in events]
+
+
+def on_this_day(selected: date) -> list[dict[str, Any]]:
+    """「历史上的今天」：往年同一月日、已填日期的人生大事。
+
+    规则对齐日记月历：窗口是 ``selected.year - 5`` 至 ``selected.year``（不含当年），
+    按月日匹配，按事件日期倒序。没填日期的不进入历史。
+    """
+    history_start = date(selected.year - HISTORY_YEARS, 1, 1)
+    history_end = date(selected.year, 1, 1)
+    mm_dd = selected.strftime("%m-%d")
+    with session_scope() as session:
+        events = session.scalars(
+            select(LifeEvent)
+            .where(
+                LifeEvent.is_deleted.is_(False),
+                LifeEvent.target_date.is_not(None),
+                LifeEvent.target_date >= history_start,
+                LifeEvent.target_date < history_end,
+                func.strftime("%m-%d", LifeEvent.target_date) == mm_dd,
+            )
+            .order_by(LifeEvent.target_date.desc())
         ).all()
         return [_row(event) for event in events]
 
