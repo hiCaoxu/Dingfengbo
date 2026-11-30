@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import defaultdict
 from datetime import date, timedelta
@@ -16,6 +17,64 @@ from ..db.session import session_scope
 logger = logging.getLogger(__name__)
 
 LOOKBACK_DAYS = 400
+WEEKDAY_SHORT = ["一", "二", "三", "四", "五", "六", "日"]
+
+
+def parse_weekdays(raw: str | None) -> list[int]:
+    """解析固定星期。非法项丢掉，去重后按周一到周日排序。"""
+    if not raw or not str(raw).strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        logger.debug("parse_weekdays：忽略 %s", type(exc).__name__)
+        return []
+    if not isinstance(data, list):
+        return []
+    days: list[int] = []
+    for item in data:
+        try:
+            day = int(item)
+        except (TypeError, ValueError) as exc:
+            logger.debug("parse_weekdays：忽略非法星期 %s", type(exc).__name__)
+            continue
+        if 0 <= day <= 6 and day not in days:
+            days.append(day)
+    return sorted(days)
+
+
+def normalize_weekdays(target_per_week: int, raw: str | Iterable[int] | None) -> str:
+    """落库前的固定星期。
+
+    每周 7 次（或更多）等于每天都打，固定星期没有意义，一律清空。
+    选中的天数超过周目标时只保留靠前的几天，避免「目标 3 次、却排了 5 天」。
+    """
+    if isinstance(raw, str) or raw is None:
+        days = parse_weekdays(raw)
+    else:
+        days = parse_weekdays(json.dumps(list(raw)))
+    target = int(target_per_week or 7)
+    if target >= 7 or not days:
+        return ""
+    return json.dumps(days[:target])
+
+
+def weekday_text(days: Iterable[int]) -> str:
+    ordered = [day for day in days if 0 <= int(day) <= 6]
+    if not ordered:
+        return ""
+    return "、".join(f"周{WEEKDAY_SHORT[int(day)]}" for day in ordered)
+
+
+def weekday_marks(days: Iterable[int]) -> str:
+    """窄栏用的紧凑写法，例如「一三五」。"""
+    return "".join(WEEKDAY_SHORT[int(day)] for day in days if 0 <= int(day) <= 6)
+
+
+def due_on(days: Iterable[int], day: date) -> bool:
+    """没指定固定星期时，每天都算该打卡。"""
+    scheduled = [int(item) for item in days]
+    return not scheduled or day.weekday() in scheduled
 
 
 def streak(days: Iterable[date], today: date | None = None) -> int:
@@ -81,19 +140,25 @@ def overview(today: date | None = None) -> list[dict[str, Any]]:
         days = by_habit.get(habit.id, set())
         done_today = today in days
         weekly = week_count(days, today)
+        target = int(habit.target_per_week or 7)
+        scheduled = parse_weekdays(normalize_weekdays(target, habit.weekdays))
         result.append(
             {
                 "habit": habit,
                 "id": habit.id,
                 "name": habit.name,
-                "target_per_week": int(habit.target_per_week or 7),
+                "target_per_week": target,
                 "target_minutes": int(habit.target_minutes or 0),
                 "note": habit.note or "",
+                "weekdays": scheduled,
+                "weekdays_text": weekday_text(scheduled),
+                "weekdays_short": weekday_marks(scheduled),
+                "due_today": due_on(scheduled, today),
                 "done_today": done_today,
                 "streak": streak(days, today),
                 "longest": longest_streak(days),
                 "week_done": weekly,
-                "week_percent": round(weekly / max(1, int(habit.target_per_week or 7)) * 100),
+                "week_percent": round(weekly / max(1, target) * 100),
                 "days": days,
             }
         )
@@ -131,9 +196,11 @@ def save_habit(
     target_per_week: int,
     target_minutes: int = 0,
     note: str = "",
+    weekdays: str | Iterable[int] | None = "",
 ) -> None:
     from ..services.sync import mark_pending_write
 
+    stored_days = normalize_weekdays(target_per_week, weekdays)
     with session_scope() as session:
         if habit_id:
             habit = session.get(Habit, habit_id)
@@ -146,6 +213,7 @@ def save_habit(
                 target_per_week=target_per_week,
                 target_minutes=target_minutes,
                 note=note,
+                weekdays=stored_days,
             )
         else:
             create(
@@ -155,6 +223,7 @@ def save_habit(
                 target_per_week=target_per_week,
                 target_minutes=target_minutes,
                 note=note,
+                weekdays=stored_days,
             )
     mark_pending_write()
 
@@ -203,9 +272,12 @@ def calendar(habit_id: str, weeks: int = 12, today: date | None = None) -> list[
 
 
 def pending_today(today: date | None = None) -> list[str]:
-    """今天还没打卡的习惯名（供今日聚焦）。"""
+    """今天还没打卡、并且今天在计划内的习惯名（供今日聚焦）。
+
+    指定了固定星期时，不在这些日子里的习惯不算「待打卡」，避免非计划日一直挂在首页。
+    """
     return [
         item["name"]
         for item in overview(today)
-        if not item["done_today"]
+        if item["due_today"] and not item["done_today"]
     ]

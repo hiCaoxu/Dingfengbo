@@ -5,16 +5,29 @@ from __future__ import annotations
 import unittest
 from datetime import date, timedelta
 
+import flet as ft
 from sqlalchemy import func, select
 
-from app.db.models import RecurringRule, Transaction
+from app.db.models import Habit, RecurringRule, Transaction
 from app.db.repo import create
 from app.db.session import session_scope
 from app.services import budget as budget_service
 from app.services import habits as habit_service
+from app.services.health import search_foods
 from app.services.expense_rules import parse_amount, parse_transaction, suggest_category
+from app.ui.habits import open_habit_dialog
 
 from tests.helpers import reset_db, seed
+from tests.test_ui_helpers import FakePage
+
+
+def _walk(control):
+    yield control
+    for child in getattr(control, "controls", None) or []:
+        yield from _walk(child)
+    content = getattr(control, "content", None)
+    if isinstance(content, ft.Control):
+        yield from _walk(content)
 
 
 class ExpenseRuleTests(unittest.TestCase):
@@ -186,6 +199,67 @@ class HabitTests(unittest.TestCase):
         pending = habit_service.pending_today()
         self.assertNotIn("阅读", pending)
 
+    def test_parse_weekdays_drops_invalid(self) -> None:
+        self.assertEqual(habit_service.parse_weekdays('[0, 2, 2, 9, "x", 6]'), [0, 2, 6])
+        self.assertEqual(habit_service.parse_weekdays(""), [])
+        self.assertEqual(habit_service.parse_weekdays("nope"), [])
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_normalize_trims_to_weekly_target(self) -> None:
+        self.assertEqual(habit_service.normalize_weekdays(2, [0, 2, 4]), "[0, 2]")
+        self.assertEqual(habit_service.normalize_weekdays(7, [0, 1, 2]), "")
+        self.assertEqual(habit_service.normalize_weekdays(3, []), "")
+
+    def test_fixed_weekdays_only_count_on_those_days(self) -> None:
+        today = date(2026, 11, 24)  # 周二
+        self.assertEqual(today.weekday(), 1)
+        habit_service.save_habit(None, name="跑步", target_per_week=3, weekdays=[0, 2, 4])
+        habit_service.save_habit(None, name="力量", target_per_week=2, weekdays=[1, 4])
+        overview = {item["name"]: item for item in habit_service.overview(today)}
+        self.assertEqual(overview["跑步"]["weekdays"], [0, 2, 4])
+        self.assertEqual(overview["跑步"]["weekdays_text"], "周一、周三、周五")
+        self.assertEqual(overview["跑步"]["weekdays_short"], "一三五")
+        self.assertFalse(overview["跑步"]["due_today"])
+        self.assertTrue(overview["力量"]["due_today"])
+        pending = habit_service.pending_today(today)
+        self.assertNotIn("跑步", pending)
+        self.assertIn("力量", pending)
+        habit_service.check_in(overview["力量"]["id"], today, True)
+        self.assertNotIn("力量", habit_service.pending_today(today))
+
+    def test_weekly_target_of_seven_clears_fixed_days(self) -> None:
+        habit_service.save_habit(None, name="每天阅读", target_per_week=7, weekdays=[0, 2, 4])
+        with session_scope() as session:
+            habit = session.scalar(select(Habit).where(Habit.name == "每天阅读"))
+            self.assertEqual(habit.weekdays, "")
+        item = next(item for item in habit_service.overview() if item["name"] == "每天阅读")
+        self.assertEqual(item["weekdays"], [])
+        self.assertTrue(item["due_today"])
+
+    def test_weekday_picker_follows_weekly_target(self) -> None:
+        page = FakePage()
+        dialog = open_habit_dialog(page)
+        box = next(item for item in _walk(dialog) if getattr(item, "data", None) == "habit-weekdays")
+        self.assertFalse(box.visible)
+        target = next(
+            item for item in _walk(dialog)
+            if isinstance(item, ft.TextField) and item.label == "每周目标次数"
+        )
+        target.value = "3"
+        target.on_change(None)
+        self.assertTrue(box.visible)
+        self.assertEqual(
+            [child.content.value for child in box.controls[1].controls],
+            ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+        )
+
+        class _Habit:
+            id = None
+            name = "跑步"
+            target_per_week = 3
+            target_minutes = 0
+            note = ""
+            weekdays = "[0, 2, 4]"
+
+        edit = open_habit_dialog(page, _Habit())
+        edit_box = next(item for item in _walk(edit) if getattr(item, "data", None) == "habit-weekdays")
+        self.assertTrue(edit_box.visible)

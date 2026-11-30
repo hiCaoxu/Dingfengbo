@@ -13,7 +13,9 @@ from ..services.habits import (
     calendar,
     check_in,
     delete_habit,
+    normalize_weekdays,
     overview,
+    parse_weekdays,
     save_habit,
 )
 from .async_utils import background_section
@@ -27,11 +29,22 @@ from .widgets import (
     modal,
     primary_button,
     snack,
+    tag_chip,
 )
 
 logger = logging.getLogger(__name__)
 
 WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"]
+
+
+def _update_if_mounted(control: ft.Control) -> None:
+    """控件还没挂到页面上时，Flet 读 ``page`` 会直接抛，而不是返回 None。"""
+    try:
+        if control.page is None:
+            return
+    except RuntimeError:
+        return
+    control.update()
 
 
 def open_habit_dialog(page: ft.Page, habit=None, on_done=None) -> ft.AlertDialog:
@@ -40,17 +53,73 @@ def open_habit_dialog(page: ft.Page, habit=None, on_done=None) -> ft.AlertDialog
     minutes = form_field("单次目标分钟（可选）", str(habit.target_minutes) if habit else "0",
                          width=200)
     note = form_field("备注", habit.note if habit else "", multiline=True)
+    selected: set[int] = set(parse_weekdays(getattr(habit, "weekdays", "") if habit else ""))
+    weekday_row = ft.Row(spacing=6, wrap=True)
+    weekday_box = ft.Column(
+        [
+            ft.Text(
+                "每周目标少于 7 次时，可以指定固定星期。不选则任意一天都算待打卡。",
+                size=th.FONT_CAPTION,
+                color=th.TEXT_MUTED,
+            ),
+            weekday_row,
+        ],
+        spacing=6,
+        tight=True,
+        visible=False,
+        data="habit-weekdays",
+    )
+
+    def weekly_target() -> int:
+        raw = (target.value or "").strip()
+        if not raw:
+            return 7
+        try:
+            return max(1, min(7 * 4, int(float(raw))))
+        except ValueError as exc:
+            logger.debug("open_habit_dialog：忽略 %s", type(exc).__name__)
+            return 7
+
+    def render_weekdays() -> None:
+        # 每周 7 次已经是每天，再选星期没有意义。
+        weekday_box.visible = weekly_target() < 7
+        weekday_row.controls = [
+            tag_chip(
+                f"周{WEEK_LABELS[index]}",
+                index in selected,
+                lambda e, i=index: toggle_weekday(i),
+            )
+            for index in range(7)
+        ]
+
+    def toggle_weekday(index: int) -> None:
+        if index in selected:
+            selected.discard(index)
+        else:
+            weekly = weekly_target()
+            if len(selected) >= weekly:
+                snack(page, f"固定星期最多选 {weekly} 天，与每周目标一致", th.ACCENT)
+                return
+            selected.add(index)
+        render_weekdays()
+        _update_if_mounted(weekday_row)
+
+    def on_target_change(_=None) -> None:
+        render_weekdays()
+        _update_if_mounted(weekday_box)
+
+    target.on_change = on_target_change
+    render_weekdays()
 
     def save(_) -> None:
         title = (name.value or "").strip()
         if not title:
             snack(page, "请填写习惯名称", th.ACCENT)
             return
-        try:
-            weekly = max(1, min(7 * 4, int(float(target.value or 7))))
-        except ValueError as exc:
-            logger.debug("open_habit_dialog：忽略 %s", type(exc).__name__)
-            weekly = 7
+        weekly = weekly_target()
+        if weekly < 7 and len(selected) > weekly:
+            snack(page, f"固定星期最多选 {weekly} 天，与每周目标一致", th.ACCENT)
+            return
         try:
             mins = max(0, int(float(minutes.value or 0)))
         except ValueError as exc:
@@ -63,6 +132,7 @@ def open_habit_dialog(page: ft.Page, habit=None, on_done=None) -> ft.AlertDialog
                 target_per_week=weekly,
                 target_minutes=mins,
                 note=note.value or "",
+                weekdays=normalize_weekdays(weekly, sorted(selected)),
             )
         except Exception:
             logger.exception("保存习惯失败")
@@ -81,6 +151,7 @@ def open_habit_dialog(page: ft.Page, habit=None, on_done=None) -> ft.AlertDialog
             [
                 name,
                 ft.Row([target, minutes], spacing=12),
+                weekday_box,
                 note,
                 ft.Text(
                     "连续天数按自然日计算：今天没打卡时，连续记录保留到昨天为止。",
@@ -146,6 +217,8 @@ def open_calendar_dialog(page: ft.Page, item: dict) -> ft.AlertDialog:
                             f"本周 {item['week_done']}/{item['target_per_week']}",
                             size=th.FONT_CAPTION, color=th.TEXT_MUTED,
                         ),
+                        *([ft.Text(item["weekdays_text"], size=th.FONT_CAPTION,
+                                   color=th.TEXT_MUTED)] if item.get("weekdays_text") else []),
                     ],
                     spacing=16,
                     wrap=True,
@@ -180,17 +253,28 @@ def build(page: ft.Page, refresh) -> ft.Control:
 
 def _week_cells(item: dict, today: date, size: int = 10) -> list[ft.Control]:
     week_start = today - timedelta(days=today.weekday())
+    scheduled = set(item.get("weekdays") or [])
     cells: list[ft.Control] = []
     for offset in range(7):
         day = week_start + timedelta(days=offset)
         done = day in item["days"]
+        pinned = day.weekday() in scheduled
+        if done:
+            color = th.PRIMARY
+            state = "已打卡"
+        elif pinned:
+            color = th.PRIMARY_LIGHT
+            state = "计划日"
+        else:
+            color = th.DIVIDER
+            state = "未打卡"
         cells.append(
             ft.Container(
                 width=size,
                 height=size,
-                bgcolor=th.PRIMARY if done else th.DIVIDER,
+                bgcolor=color,
                 border_radius=3,
-                tooltip=f"{day.isoformat()} {'已打卡' if done else '未打卡'}",
+                tooltip=f"{day.isoformat()} {state}",
             )
         )
     return cells
@@ -220,10 +304,9 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
     """纯渲染版本：任务页把习惯数据与任务一起查出来，避免嵌套后台加载。
 
     任务页列出全部习惯（含非今日计划、已打卡），方便管理与取消打卡。
-    今日进度仍只按「今天该打」统计；首页聚焦才只显示当天未打卡项。
+    今日进度仍只按「今天该打」的习惯统计。
     """
     today = date.today()
-    # due_today 兼容尚未升级的数据层：缺省视为今天该打。
     due_items = [item for item in items if item.get("due_today", True)]
     done_count = sum(1 for item in due_items if item["done_today"])
     pending = [item["name"] for item in due_items if not item["done_today"]]
@@ -255,7 +338,12 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                                     max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
                                 ),
                                 ft.Text(
-                                    f"连续 {item['streak']} 天" if item["streak"] else "",
+                                    " · ".join(
+                                        part for part in (
+                                            f"连续 {item['streak']} 天" if item["streak"] else "",
+                                            item.get("weekdays_short") or "",
+                                        ) if part
+                                    ),
                                     size=th.FONT_CAPTION,
                                     color=th.PRIMARY if item["streak"] else th.TEXT_MUTED,
                                     max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
@@ -345,7 +433,8 @@ def render_panel(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
 
 def _render(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
     today = date.today()
-    today_done = sum(1 for item in items if item["done_today"])
+    due_items = [item for item in items if item.get("due_today", True)]
+    today_done = sum(1 for item in due_items if item["done_today"])
 
     def toggle(habit_id: str, done: bool) -> None:
         try:
@@ -358,20 +447,7 @@ def _render(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
 
     rows: list[ft.Control] = []
     for item in items:
-        week_cells = []
-        week_start = today - timedelta(days=today.weekday())
-        for offset in range(7):
-            day = week_start + timedelta(days=offset)
-            done = day in item["days"]
-            week_cells.append(
-                ft.Container(
-                    width=12,
-                    height=12,
-                    bgcolor=th.PRIMARY if done else th.DIVIDER,
-                    border_radius=3,
-                    tooltip=f"{day.isoformat()} {'已打卡' if done else '未打卡'}",
-                )
-            )
+        schedule = f" · {item['weekdays_text']}" if item.get("weekdays_text") else ""
         rows.append(
             ft.Container(
                 ft.Row(
@@ -390,7 +466,8 @@ def _render(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                                     + (
                                         f" · 单次目标 {item['target_minutes']} 分钟"
                                         if item["target_minutes"] else ""
-                                    ),
+                                    )
+                                    + schedule,
                                     size=th.FONT_CAPTION,
                                     color=th.TEXT_MUTED,
                                     max_lines=1,
@@ -401,7 +478,7 @@ def _render(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                             expand=True,
                             tight=True,
                         ),
-                        ft.Row(week_cells, spacing=3),
+                        ft.Row(_week_cells(item, today, size=12), spacing=3),
                         ft.Text(
                             f"{item['week_done']}/{item['target_per_week']}",
                             size=th.FONT_CAPTION,
@@ -444,8 +521,11 @@ def _render(page: ft.Page, refresh, items: list[dict]) -> ft.Control:
                 ft.Row(
                     [
                         ft.Text(
-                            f"今天已打卡 {today_done}/{len(items)} 个习惯"
-                            if items else "习惯会记录你的连续天数与周目标完成度",
+                            f"今天已打卡 {today_done}/{len(due_items)} 个习惯"
+                            if due_items else (
+                                "今天没有安排打卡的习惯"
+                                if items else "习惯会记录你的连续天数与周目标完成度"
+                            ),
                             size=th.FONT_CAPTION,
                             color=th.TEXT_MUTED,
                             max_lines=2,

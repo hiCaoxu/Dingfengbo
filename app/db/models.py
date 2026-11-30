@@ -306,7 +306,11 @@ class RecurringRule(SyncMixin, Base):
 
 
 class Habit(SyncMixin, Base):
-    """习惯定义：每周目标次数 + 单次目标分钟数。"""
+    """习惯定义：每周目标次数 + 单次目标分钟数。
+
+    ``weekdays`` 是 JSON 数组（0=周一 … 6=周日）。每周目标已经是 7 次时每天都要打卡，
+    这个字段留空；少于 7 次时用户可以钉死具体星期，空数组仍表示「不限制星期」。
+    """
 
     __tablename__ = "habits"
 
@@ -314,6 +318,7 @@ class Habit(SyncMixin, Base):
     target_per_week: Mapped[int] = mapped_column(Integer, default=7)
     target_minutes: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
+    weekdays: Mapped[str] = mapped_column(Text, default="")
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
