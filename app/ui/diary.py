@@ -23,6 +23,7 @@ from .. import theme as th
 from .async_utils import background_section
 from . import autosave
 from .state import state
+from .uploads import upload_button
 from .widgets import (
     card,
     confirm,
@@ -140,6 +141,16 @@ def _editor(page: ft.Page, data: dict, refresh) -> ft.Control:
         expand=True,
     )
 
+    def insert_image(url: str) -> None:
+        text = field.value or ""
+        separator = "\n" if text and not text.endswith("\n") else ""
+        field.value = f"{text}{separator}![]({url})\n"
+        # 先同步待保存缓冲再 flush：否则重建时 _editor 会用缓冲里的旧正文覆盖新图。
+        _schedule_save(diary_id, field.value, day)
+        flush_pending_save()
+        # 重建卡片，让下方配图区立刻出现新图片
+        refresh()
+
     images = _IMAGE_RE.findall(content or "")
     image_strip = (
         ft.Row(
@@ -166,6 +177,7 @@ def _editor(page: ft.Page, data: dict, refresh) -> ft.Control:
                         ft.Container(width=7, height=7, bgcolor=th.PRIMARY if has_diary else th.DIVIDER, border_radius=4),
                         ft.Text("有日记" if has_diary else "暂无日记", size=th.FONT_CAPTION,
                                 color=th.PRIMARY if has_diary else th.TEXT_MUTED),
+                        upload_button(page, insert_image, "插入图片", "选择要插入的图片"),
                     ],
                     spacing=6,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
