@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 import flet as ft
 from sqlalchemy import func, select
 
-from ..db.models import Account, Diary, Diet, Exercise, Note, Sleep, Todo, Transaction, Weight
+from ..db.models import Account, Diary, Exercise, Note, Sleep, Todo, Transaction, Weight
 from ..db.session import session_scope
 from ..icons import QUICK, ico
 from ..services.dates import day_of_year, iso_week, local_date_from_utc, lunar_text, shift_month, weekday_cn
@@ -33,7 +33,6 @@ QUICK_ITEMS = [
     ("note", "新增笔记"),
     ("finance", "新增收支"),
     ("exercise", "记录锻炼"),
-    ("diet", "记录饮食"),
     ("weight", "记录体重"),
     ("sleep", "记录睡眠"),
 ]
@@ -138,7 +137,7 @@ def _activity_counts(since: date | None = None) -> dict[date, int]:
     """
     counts: dict[date, int] = defaultdict(int)
     with session_scope() as session:
-        for model in (Diary, Exercise, Diet, Weight, Sleep, Transaction):
+        for model in (Diary, Exercise, Weight, Sleep, Transaction):
             stmt = select(model.date, func.count()).where(model.is_deleted.is_(False))
             if since is not None:
                 stmt = stmt.where(model.date >= since)

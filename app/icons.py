@@ -51,7 +51,6 @@ QUICK = {
     "note": "NOTE_ADD_OUTLINED",
     "finance": "PAYMENTS_OUTLINED",
     "exercise": "FITNESS_CENTER_OUTLINED",
-    "diet": "RESTAURANT_OUTLINED",
     "weight": "MONITOR_HEART_OUTLINED",
     "sleep": "BEDTIME_OUTLINED",
 }

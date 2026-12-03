@@ -22,6 +22,7 @@ from app.mobile import records
 from app.mobile.records import RecordError
 from app.services import budget as budget_service
 from app.services import finance, habits as habits_service, life, reports, search
+from app.services.dates import valid_hm
 from app.services.expense_rules import parse_transaction
 from app.services.focus import brief_text, today_focus
 from app.services.sync import mark_pending_write
@@ -102,7 +103,6 @@ def today() -> str:
             "diary_written": data["diary_written"],
             "writing_streak": data["writing_streak"],
             "exercise_minutes": data["exercise_minutes"],
-            "diet_calories": data["diet_calories"],
             "sleep_hours": data["sleep_hours"],
             "weight_kg": data["weight"],
             "spent_today": data["spent_today"],
@@ -147,7 +147,7 @@ def add_todo(
     """新建任务。due 为 YYYY-MM-DD，留空表示没有到期日。priority 用 高/中/低 或 high/medium/low。"""
     _ready()
     when = (due_time or "").strip()
-    if when and (len(when) != 5 or when[2] != ":" or not when.replace(":", "").isdigit()):
+    if when and not valid_hm(when):
         return _fail("到期时间应为 HH:MM")
     try:
         day = records.parse_day(due) if (due or "").strip() else None
@@ -356,9 +356,6 @@ def log_health(
     minutes: float = 30,
     distance_km: float | None = None,
     calories: float | None = None,
-    meal: str = "午餐",
-    food: str = "",
-    grams: float = 100,
     kg: float = 0,
     waist_cm: float | None = None,
     body_fat: float | None = None,
@@ -367,10 +364,10 @@ def log_health(
     quality: int = 3,
     note: str = "",
 ) -> str:
-    """记一条健康数据。kind 取 exercise、diet、weight、sleep。
+    """记一条健康数据。kind 取 exercise、weight、sleep。
 
     运动类型：跑步、快走、骑行、游泳、力量训练、瑜伽、跳绳、爬楼。
-    餐次：早餐、午餐、晚餐、加餐。热量留空时按内置食物库或运动估算。
+    运动热量留空时按体重估算。
     """
     _ready()
     try:
@@ -380,14 +377,12 @@ def log_health(
             record_id = records.save_exercise(
                 when, exercise_kind, minutes, distance_km, calories, note
             )
-        elif name == "diet":
-            record_id = records.save_diet(when, meal, food, grams, calories, note)
         elif name == "weight":
             record_id = records.save_weight(when, kg, waist_cm, body_fat)
         elif name == "sleep":
             record_id = records.save_sleep(when, bedtime, wake_time, quality)
         else:
-            return _fail("kind 应为 exercise、diet、weight 或 sleep")
+            return _fail("kind 应为 exercise、weight 或 sleep")
     except RecordError as exc:
         return _fail(str(exc))
     return _ok(id=record_id, kind=name, date=when.isoformat())

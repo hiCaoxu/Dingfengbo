@@ -585,7 +585,7 @@ def form_row(*controls: ft.Control, width: int, spacing: int = 12) -> ft.Row:
 
     Flutter 的 Row 主轴约束是「无界」的：行内 TextField 不显式给 ``width`` 时
     会按自身期望宽度铺开，两个加起来就超过弹窗内容宽度，控件直接溢到弹窗外面
-    （记录睡眠/饮食/锻炼、新增记录、设置都踩过这个坑）。这里把 ``width`` 减去
+    （记录睡眠/锻炼、新增记录、设置都踩过这个坑）。这里把 ``width`` 减去
     固定宽度控件与间距后的剩余宽度均分给没有 ``width`` 的控件，行宽恰好等于
     弹窗内容宽度（``modal(width=...)`` 的那个宽度）。
     """

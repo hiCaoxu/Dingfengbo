@@ -16,7 +16,6 @@ from sqlalchemy import select
 from ..config import (
     AI_PROVIDERS,
     DATA_DIR,
-    DEFAULT_HEIGHT_CM,
     DEFAULT_SERVER_URL,
     InsufficientSecretProtection,
     SettingsUnreadable,
@@ -27,7 +26,6 @@ from ..config import (
 )
 from ..db.models import (
     Account,
-    Diet,
     Entertainment,
     Exercise,
     Note,
@@ -85,12 +83,7 @@ from ..services.images import (
     absolute_url as absolute_image_url,
     import_remote as import_remote_image,
 )
-from ..services.health import (
-    calorie_of,
-    estimate_exercise_calories,
-    food_options,
-    latest_weight_kg,
-)
+from ..services.health import estimate_exercise_calories, latest_weight_kg
 from ..services.sync import mark_pending_write, probe
 from .. import theme as th
 from .uploads import upload_button
@@ -914,72 +907,6 @@ def open_exercise_dialog(page: ft.Page, item: Exercise | None = None, on_done: C
     return dialog
 
 
-def open_diet_dialog(page: ft.Page, item: Diet | None = None, on_done: Callable | None = None):
-    with session_scope() as session:
-        options = [f.name for f in food_options(session)]
-    meal = dropdown("餐次", ["早餐", "午餐", "晚餐", "加餐"], item.meal if item else "早餐")
-    food = dropdown("食物", options or ["米饭"], item.food if item and item.food in options else (options[0] if options else "米饭"))
-    grams = form_field("重量 g", str(int(item.grams)) if item else "100")
-    calories = form_field("热量 kcal", str(item.calories) if item else "")
-    note = form_field("备注", item.note if item else "")
-    day = form_field("日期 YYYY-MM-DD", item.date.isoformat() if item else date.today().isoformat())
-
-    def recalc(_):
-        with session_scope() as session:
-            try:
-                calories.value = str(calorie_of(session, food.value or "", float(grams.value or 0)))
-            except ValueError as exc:
-                logger.debug("open_diet_dialog：忽略 %s", type(exc).__name__)
-                calories.value = "0"
-        calories.error_text = None
-        page.update()
-
-    def save(_):
-        weight, error = _number(
-            grams.value, label="重量", minimum=0.1, maximum=100_000, allow_empty=False
-        )
-        if error:
-            snack(page, error, th.ACCENT)
-            return
-        kcal, error = _number(calories.value, label="热量", minimum=0, maximum=100_000)
-        if error:
-            snack(page, error, th.ACCENT)
-            return
-        try:
-            record_date = _date(day.value, date.today()) or date.today()
-        except ValueError as exc:
-            logger.debug("open_diet_dialog：忽略 %s", type(exc).__name__)
-            snack(page, "日期格式不正确", th.ACCENT)
-            return
-        if kcal is None:
-            with session_scope() as session:
-                kcal = calorie_of(session, food.value or "", weight)
-        fields = dict(date=record_date, meal=meal.value,
-                      food=food.value, grams=weight, calories=kcal, note=note.value or "")
-        if not _save_or_alert(page, Diet, item.id if item else None, fields):
-            return
-        mark_pending_write()
-        _close_and_refresh(page, dialog, on_done)
-
-    dialog = modal(
-        page, "记录饮食" if not item else "编辑饮食",
-        ft.Column(
-            [
-                form_row(meal, food, width=560),
-                form_row(grams, calories, width=560),
-                form_row(day, width=560),
-                form_row(note, width=560),
-                ft.Text("热量按《中国食物成分表（第 6 版）》每 100g 可食部自动计算，可手动覆盖。",
-                        size=th.FONT_CAPTION, color=th.TEXT_MUTED),
-            ],
-            spacing=10, tight=True,
-        ),
-        [ft.TextButton("取消", on_click=lambda e: _close_and_refresh(page, dialog, None)),
-         ft.TextButton("重算热量", on_click=recalc), primary_button("保存", save)],
-        width=560,
-    )
-    return dialog
-
 
 def open_weight_dialog(page: ft.Page, item: Weight | None = None, on_done: Callable | None = None):
     kg = form_field("体重 kg *", str(item.kg) if item else "")
@@ -1217,8 +1144,6 @@ def open_settings_dialog(page: ft.Page, on_done: Callable | None = None, refresh
         value=bool(settings.get("allow_weak_secret_storage", False)),
         label_style=th.checkbox_label_style(),
     )
-    height = form_field("身高 cm", str(settings.get("height_cm", DEFAULT_HEIGHT_CM)))
-    gender = dropdown("性别", ["男", "女"], settings.get("gender", "男"))
     enabled = ft.Checkbox(label="启用自动同步", value=bool(settings.get("sync_enabled", True)),
                           label_style=th.checkbox_label_style())
 
@@ -1481,20 +1406,9 @@ def open_settings_dialog(page: ft.Page, on_done: Callable | None = None, refresh
 
     def save(_):
         try:
-            h = float(height.value or DEFAULT_HEIGHT_CM)
-        except ValueError:
-            # 与其它字段一致：报错并中止保存，而不是静默把身高重置成默认值。
-            logger.debug("设置未保存：身高不是数字")
-            snack(page, "身高需为 50-250 之间的数字", th.ACCENT)
-            return
-        if not 50 <= h <= 250:
-            logger.debug("设置未保存：身高越界 %.1f", h)
-            snack(page, "身高需为 50-250 之间的数字", th.ACCENT)
-            return
-        try:
             save_settings(dict(
                 server_url=server.value or DEFAULT_SERVER_URL, sync_token=token.value or "",
-                height_cm=h, gender=gender.value, sync_enabled=enabled.value,
+                sync_enabled=enabled.value,
                 ai_provider=provider_key["value"],
                 ai_base_url=ai_base_url.value or "",
                 ai_api_key=ai_key.value or "",
@@ -1579,9 +1493,6 @@ def open_settings_dialog(page: ft.Page, on_done: Callable | None = None, refresh
                 enabled,
                 queue_note,
                 *issue_section,
-                # 健康档案
-                _group("健康档案"),
-                form_row(height, gender, width=600),
                 # AI
                 _group("AI 助手（国产大模型）"),
                 form_row(ai_provider_dd, width=600),
@@ -1658,7 +1569,6 @@ def open_quick_action(page: ft.Page, action: str, on_done: Callable | None = Non
         "note": open_note_dialog,
         "finance": lambda p, _item=None, on_done=None: open_transaction_dialog(p, "expense", None, on_done),
         "exercise": open_exercise_dialog,
-        "diet": open_diet_dialog,
         "weight": open_weight_dialog,
         "sleep": open_sleep_dialog,
     }[action](page, None, on_done)

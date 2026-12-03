@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DATA_DIR = Path(r"D:\Data\Dingfengbo")
 DEFAULT_SERVER_URL = "http://127.0.0.1:8000"
+# 健康档案写死，不进设置。身高用于 BMI；性别不参与计算。
 DEFAULT_HEIGHT_CM = 165.0
+DEFAULT_GENDER = "男"
 DEFAULT_WEIGHT_KG = 65.0
 
 # 国产大模型厂商预设：均为 OpenAI 兼容协议，key 为 provider id。
@@ -67,8 +69,6 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "server_url": DEFAULT_SERVER_URL,
     "sync_token": "",
     "sync_enabled": True,
-    "height_cm": DEFAULT_HEIGHT_CM,
-    "gender": "男",
     "user_name": "",
     # AI 助手配置
     "ai_provider": "custom",
@@ -308,6 +308,10 @@ def load_settings() -> dict[str, Any]:
             )
     else:
         _LOAD_FAILED = False
+    # 健康档案已改为代码常量。旧设置文件里的身高/性别读进来就丢掉，
+    # 下次保存不会再写回。
+    settings.pop("height_cm", None)
+    settings.pop("gender", None)
     token = settings.get("sync_token")
     if token:
         raw_token = str(token)

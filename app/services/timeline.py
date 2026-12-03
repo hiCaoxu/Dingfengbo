@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 
 from ..db.models import (
     Diary,
-    Diet,
     Entertainment,
     Exercise,
     Habit,
@@ -44,7 +43,6 @@ MODULE_META = {
     "diary": ("日记", "diary"),
     "notes": ("笔记", "notes"),
     "exercise": ("锻炼", "health"),
-    "diet": ("饮食", "health"),
     "weight": ("体重", "health"),
     "sleep": ("睡眠", "health"),
     "fun": ("娱乐", "fun"),
@@ -175,20 +173,6 @@ def collect(
                         f"{round(float(row.calories or 0))} 千卡"
                         + (f" · {row.note}" if row.note else ""),
                         [row.kind],
-                    )
-                )
-        if want("diet"):
-            rows = session.execute(
-                select(Diet.id, Diet.date, Diet.meal, Diet.food, Diet.calories).where(
-                    Diet.is_deleted.is_(False), Diet.date.between(start, end)
-                )
-            )
-            for row in rows:
-                items.append(
-                    TimelineItem(
-                        "diet", "diets", row.id, row.date,
-                        f"{row.meal} · {row.food}",
-                        f"{round(float(row.calories or 0))} 千卡", [row.meal],
                     )
                 )
         if want("weight"):
@@ -339,7 +323,6 @@ _TITLE_FIELDS = {
     "transactions": "note",
     "entertainments": "title",
     "exercises": "kind",
-    "diets": "food",
     "habits": "name",
 }
 
@@ -350,7 +333,6 @@ _TITLE_MODELS = {
     "transactions": Transaction,
     "entertainments": Entertainment,
     "exercises": Exercise,
-    "diets": Diet,
     "habits": Habit,
 }
 

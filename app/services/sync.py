@@ -34,7 +34,7 @@ from ..services.clock import observe_offset, set_clock_offset
 logger = logging.getLogger(__name__)
 
 # 服务端 PushRequest.changes 限制单次 ≤500 条（server/main.py 的 max_length）。
-# 客户端 pending_changes 是「每张表 ≤500」，16 张表累计可达 8000：不在这里截断，
+# 客户端 pending_changes 是「每张表 ≤500」，15 张表累计可达 7500：不在这里截断，
 # 一次 push 就会 422，而 422 时一条都不会被确认（mark_clean），下一轮原样重推 ——
 # 同步永久卡死。按批推送即可：每轮清掉 500 条，多轮自然推进。
 PUSH_BATCH_LIMIT = 500

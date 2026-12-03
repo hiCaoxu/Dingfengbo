@@ -14,7 +14,6 @@ from sqlalchemy import func, select
 
 from ..db.models import (
     Diary,
-    Diet,
     Exercise,
     Note,
     Sleep,
@@ -60,7 +59,7 @@ def today_focus(today: date | None = None) -> dict[str, Any]:
                     Todo.completed.is_(False),
                     Todo.is_template.is_(False),
                     Todo.due_date <= today,
-                ).order_by(Todo.due_date, Todo.due_time, Todo.priority)
+                ).order_by(Todo.pinned.desc(), Todo.due_date, Todo.due_time, Todo.priority)
             )
         )
         all_todos = list(
@@ -81,11 +80,6 @@ def today_focus(today: date | None = None) -> dict[str, Any]:
         exercise_minutes = session.scalar(
             select(func.coalesce(func.sum(Exercise.minutes), 0)).where(
                 Exercise.is_deleted.is_(False), Exercise.date == today
-            )
-        )
-        diet_calories = session.scalar(
-            select(func.coalesce(func.sum(Diet.calories), 0)).where(
-                Diet.is_deleted.is_(False), Diet.date == today
             )
         )
         sleep = session.scalar(
@@ -134,7 +128,6 @@ def today_focus(today: date | None = None) -> dict[str, Any]:
         "diary_written": bool(diary and (diary.content or "").strip()),
         "writing_streak": streak,
         "exercise_minutes": int(exercise_minutes or 0),
-        "diet_calories": int(diet_calories or 0),
         "sleep_hours": float(sleep.hours or 0) if sleep else 0.0,
         "sleep_quality": int(sleep.quality or 0) if sleep else 0,
         "weight": float(weight.kg) if weight else None,
@@ -162,7 +155,7 @@ def brief_text(data: dict[str, Any]) -> str:
         f"日记：{'已写' if data['diary_written'] else '未写'}，连续写作 {data['writing_streak']} 天。"
     )
     lines.append(
-        f"健康：运动 {data['exercise_minutes']} 分钟，摄入 {data['diet_calories']} 千卡，"
+        f"健康：运动 {data['exercise_minutes']} 分钟，"
         f"睡眠 {data['sleep_hours']} 小时（质量 {data['sleep_quality']}/5）。"
     )
     lines.append(f"今日支出 ¥{data['spent_today']:.2f}。")

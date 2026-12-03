@@ -13,7 +13,6 @@ from app.db.repo import create
 from app.db.session import session_scope
 from app.services import budget as budget_service
 from app.services import habits as habit_service
-from app.services.health import search_foods
 from app.services.expense_rules import parse_amount, parse_transaction, suggest_category
 from app.ui.habits import open_habit_dialog
 

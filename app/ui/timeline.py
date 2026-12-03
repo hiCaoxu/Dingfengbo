@@ -34,7 +34,6 @@ MODULE_ICONS = {
     "diary": "AUTO_STORIES_OUTLINED",
     "notes": "DESCRIPTION_OUTLINED",
     "exercise": "FITNESS_CENTER_OUTLINED",
-    "diet": "RESTAURANT_OUTLINED",
     "weight": "MONITOR_HEART_OUTLINED",
     "sleep": "BEDTIME_OUTLINED",
     "fun": "MOVIE_OUTLINED",

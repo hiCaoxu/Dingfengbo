@@ -1,4 +1,4 @@
-"""健康：锻炼/饮食/体重/睡眠记录与周月图表。"""
+"""健康：锻炼/体重/睡眠记录与周月图表。"""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from datetime import date, timedelta
 import flet as ft
 from sqlalchemy import func, select
 
-from ..db.models import Diet, Exercise, Sleep, Weight
+from ..db.models import Exercise, Sleep, Weight
 from ..db.session import session_scope
 from ..icons import ACTIONS, ico
 from ..services.charts import bar_chart, line_chart
 from ..services.health import bmi
 from .. import theme as th
 from .async_utils import background_section
-from .forms import open_diet_dialog, open_exercise_dialog, open_sleep_dialog, open_weight_dialog
+from .forms import open_exercise_dialog, open_sleep_dialog, open_weight_dialog
 from .state import state
 from .widgets import (
     card,
@@ -31,12 +31,11 @@ from .widgets import (
 logger = logging.getLogger(__name__)
 
 _state = state.health
-# 汇总页图表尺寸：2×2 排布，单张宽度留出卡片内边距。
+# 汇总页图表尺寸：上排两张、下排锻炼通栏，单张宽度留出卡片内边距。
 _CHART_W = 430
 _CHART_H = 168
 _TABS = {
     "锻炼": (Exercise, open_exercise_dialog),
-    "饮食": (Diet, open_diet_dialog),
     "体重": (Weight, open_weight_dialog),
     "睡眠": (Sleep, open_sleep_dialog),
 }
@@ -79,9 +78,6 @@ def _row(item, tab: str, page, refresh) -> ft.Control:
     if tab == "锻炼":
         primary = f"{item.kind} · {item.minutes} 分钟"
         secondary = f"{item.date} · {item.calories:.0f} kcal" + (f" · {item.distance_km} km" if item.distance_km else "")
-    elif tab == "饮食":
-        primary = f"{item.meal} · {item.food} {item.grams:g}g"
-        secondary = f"{item.date} · {item.calories:.0f} kcal"
     elif tab == "体重":
         value = bmi(item.kg)
         primary = f"{item.kg:.1f} kg"
@@ -115,7 +111,7 @@ def _row(item, tab: str, page, refresh) -> ft.Control:
 
 
 def _summary_query() -> dict:
-    """汇总首页数据（后台线程）：体重/BMI、今日摄入、本周锻炼、近 7 天睡眠与四张图表。"""
+    """汇总首页数据（后台线程）：体重/BMI、本周锻炼、近 7 天睡眠与三张图表。"""
     today = date.today()
     week_start = today - timedelta(days=today.weekday())
     chart_start = today - timedelta(days=13)
@@ -126,11 +122,6 @@ def _summary_query() -> dict:
             .order_by(Weight.date.desc(), Weight.updated_at.desc())
         )
         # 各项汇总一律交给 SQL 聚合，不把明细行搬进 Python。
-        today_kcal = session.scalar(
-            select(func.coalesce(func.sum(Diet.calories), 0.0)).where(
-                Diet.is_deleted.is_(False), Diet.date == today
-            )
-        )
         exercise_count, exercise_minutes, exercise_kcal = session.execute(
             select(
                 func.count(),
@@ -150,7 +141,7 @@ def _summary_query() -> dict:
             )
         )
         charts = {}
-        for model in (Weight, Sleep, Exercise, Diet):
+        for model in (Weight, Sleep, Exercise):
             charts[model] = list(
                 session.scalars(
                     select(model)
@@ -164,7 +155,6 @@ def _summary_query() -> dict:
             )
     return {
         "latest_weight": latest_weight,
-        "today_kcal": float(today_kcal or 0.0),
         "exercise_count": int(exercise_count or 0),
         "exercise_minutes": int(exercise_minutes or 0),
         "exercise_kcal": float(exercise_kcal or 0.0),
@@ -172,7 +162,6 @@ def _summary_query() -> dict:
         "weights": charts[Weight],
         "sleeps": charts[Sleep],
         "exercises": charts[Exercise],
-        "diets": charts[Diet],
     }
 
 
@@ -251,9 +240,9 @@ def _quick_record_row(page: ft.Page, refresh) -> ft.Control:
 
 
 def _chart_grid(page: ft.Page, data: dict) -> ft.Control:
-    """四张图表 2×2 排布：汇总页的信息密度比竖排更高，也不至于要滚很久。"""
+    """三张图表：上排体重与睡眠，下排锻炼通栏。"""
     weights, sleeps = data["weights"], data["sleeps"]
-    exercises, diets = data["exercises"], data["diets"]
+    exercises = data["exercises"]
 
     def labels_of(rows):
         return [r.date.strftime("%m-%d") for r in rows[-14:]]
@@ -273,14 +262,12 @@ def _chart_grid(page: ft.Page, data: dict) -> ft.Control:
         return labels, values
 
     exercise_labels, exercise_minutes = daily_buckets(exercises, "minutes")
-    diet_labels, diet_calories = daily_buckets(diets, "calories")
     sleep_labels, sleep_hours = daily_buckets(sleeps, "hours")
 
     width, height = _CHART_W, _CHART_H
     weight_slot = _chart_slot(width, height)
     sleep_slot = _chart_slot(width, height)
     exercise_slot = _chart_slot(width, height)
-    diet_slot = _chart_slot(width, height)
 
     def _key(rows) -> tuple:
         return (len(rows), max((r.updated_at for r in rows), default=None))
@@ -307,9 +294,6 @@ def _chart_grid(page: ft.Page, data: dict) -> ft.Control:
         exercise_src = bar_chart(
             exercise_labels, exercise_minutes, "锻炼分钟", th.PRIMARY, cache_key=_key(exercises)
         )
-        diet_src = bar_chart(
-            diet_labels, diet_calories, "饮食热量", th.ACCENT, cache_key=_key(diets)
-        )
 
         async def apply() -> None:
             try:
@@ -319,8 +303,6 @@ def _chart_grid(page: ft.Page, data: dict) -> ft.Control:
                                               fit=ft.BoxFit.CONTAIN)
                 exercise_slot.content = ft.Image(src=exercise_src, width=width, height=height,
                                                  fit=ft.BoxFit.CONTAIN)
-                diet_slot.content = ft.Image(src=diet_src, width=width, height=height,
-                                             fit=ft.BoxFit.CONTAIN)
                 page.update()
             except Exception:
                 logger.exception("健康图表渲染后刷新页面失败")
@@ -348,7 +330,6 @@ def _chart_grid(page: ft.Page, data: dict) -> ft.Control:
             equal_height_row(
                 [
                     card(exercise_slot, title="锻炼时长", expand=1, height=chart_card_h),
-                    card(diet_slot, title="饮食热量", expand=1, height=chart_card_h),
                 ],
                 spacing=12,
                 height=chart_card_h,
@@ -368,7 +349,7 @@ def _render_summary(page: ft.Page, refresh, data: dict) -> ft.Control:
         [
             page_header(
                 "健康",
-                f"{_state['range']}汇总 · 体重 / 饮食 / 锻炼 / 睡眠",
+                f"{_state['range']}汇总 · 体重 / 锻炼 / 睡眠",
                 actions=[
                     primary_button(
                         "新增记录",
@@ -385,12 +366,6 @@ def _render_summary(page: ft.Page, refresh, data: dict) -> ft.Control:
             equal_height_row(
                 [
                     _summary_card("最新体重", weight_value, weight_sub),
-                    _summary_card(
-                        "今日摄入",
-                        f"{data['today_kcal']:.0f} kcal",
-                        "当天饮食合计",
-                        accent=True,
-                    ),
                     _summary_card(
                         "本周锻炼",
                         f"{data['exercise_minutes']} 分钟",
@@ -422,8 +397,6 @@ def _records_summary(tab: str, items: list) -> str:
             f"{len(items)} 条 · 合计 {sum(item.minutes for item in items)} 分钟 · "
             f"{sum(item.calories for item in items):.0f} kcal"
         )
-    if tab == "饮食":
-        return f"{len(items)} 条 · 合计 {sum(item.calories for item in items):.0f} kcal"
     if tab == "体重":
         return f"{len(items)} 条 · 最新 {items[0].kg:.1f} kg"
     hours = [item.hours for item in items]

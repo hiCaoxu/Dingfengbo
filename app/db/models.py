@@ -204,6 +204,8 @@ class Exercise(SyncMixin, Base):
 
 
 class Diet(SyncMixin, Base):
+    """历史饮食记录。功能已下线，表保留，避免旧库里的行被迁丢。"""
+
     __tablename__ = "diets"
 
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -233,7 +235,7 @@ class Sleep(SyncMixin, Base):
 
 
 class Food(Base):
-    """内置精简食物库，非用户同步数据。"""
+    """本地食物表。饮食功能已下线，表保留给旧库，不再写入。"""
 
     __tablename__ = "foods"
 
@@ -426,7 +428,6 @@ SYNC_MODELS = (
     Diary,
     Note,
     Exercise,
-    Diet,
     Weight,
     Sleep,
     Entertainment,
@@ -462,7 +463,6 @@ TABLE_LABELS = {
     "diaries": "日记",
     "notes": "笔记",
     "exercises": "锻炼",
-    "diets": "饮食",
     "weights": "体重",
     "sleeps": "睡眠",
     "entertainments": "娱乐",

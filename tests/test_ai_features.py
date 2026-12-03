@@ -30,7 +30,7 @@ class TablesTests(unittest.TestCase):
         labels = [l for _n, l, _m in TABLES]
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(labels), len(set(labels)))
-        self.assertGreaterEqual(len(TABLES), 10)
+        self.assertEqual(len(TABLES), 9)
 
     def test_label_maps_to_name(self) -> None:
         self.assertEqual(TABLE_BY_LABEL["待办"], "todos")

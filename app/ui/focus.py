@@ -187,8 +187,7 @@ def render(
             [
                 ft.Row(
                     [
-                        _metric("运动", f"{data['exercise_minutes']} 分钟",
-                                f"摄入 {data['diet_calories']} 千卡"),
+                        _metric("运动", f"{data['exercise_minutes']} 分钟", "今天"),
                         _metric("睡眠", f"{data['sleep_hours']:g} 小时",
                                 f"质量 {data['sleep_quality']}/5"),
                         _metric("体重", f"{data['weight']:g} kg" if data["weight"] else "—",

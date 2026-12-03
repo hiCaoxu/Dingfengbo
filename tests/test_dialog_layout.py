@@ -2,7 +2,7 @@
 
 背景：Flutter 的 Row 主轴约束是「无界」的，行内 TextField/Dropdown 不写 width
 时会按自身期望宽度铺开，两个加起来就超过弹窗内容宽度、溢出到弹窗外面
-（记录锻炼/饮食/睡眠都出现过）。这里把「弹窗内容宽度」和「行内宽度之和」钉死，
+（记录锻炼/睡眠都出现过）。这里把「弹窗内容宽度」和「行内宽度之和」钉死，
 以后新增弹窗漏写宽度会直接报错。
 """
 
@@ -75,9 +75,6 @@ class DialogLayoutTests(unittest.TestCase):
 
     def test_exercise_dialog_inputs_fit(self) -> None:
         self._assert_fits(forms.open_exercise_dialog(self.page))
-
-    def test_diet_dialog_inputs_fit(self) -> None:
-        self._assert_fits(forms.open_diet_dialog(self.page))
 
     def test_weight_dialog_inputs_fit(self) -> None:
         self._assert_fits(forms.open_weight_dialog(self.page))

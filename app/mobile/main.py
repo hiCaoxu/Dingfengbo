@@ -373,16 +373,11 @@ def main(page: ft.Page) -> None:
         render()
 
     def _health_view() -> ft.Control:
-        kind = _dropdown("记录", [("exercise", "运动"), ("diet", "饮食"), ("weight", "体重"), ("sleep", "睡眠")], "exercise")
+        kind = _dropdown("记录", [("exercise", "运动"), ("weight", "体重"), ("sleep", "睡眠")], "exercise")
         exercise_kind = _dropdown("运动类型", [(name, name) for name in records.EXERCISE_KINDS], "跑步")
         minutes = _field("时长（分钟）", "30")
         distance = _field("距离 km（可选）")
         exercise_kcal = _field("消耗 kcal（可留空自动估算）")
-        meal = _dropdown("餐次", [(name, name) for name in records.MEALS], "早餐")
-        food = _field("食物")
-        grams = _field("重量 g", "100")
-        diet_kcal = _field("热量 kcal（可留空按食物库计算）")
-        diet_note = _field("备注")
         kg = _field("体重 kg")
         waist = _field("腰围 cm（可选）")
         fat = _field("体脂率 %（可选）")
@@ -392,7 +387,6 @@ def main(page: ft.Page) -> None:
         day = _field("日期 YYYY-MM-DD", date.today().isoformat())
         panels = {
             "exercise": ft.Column([exercise_kind, minutes, distance, exercise_kcal], spacing=8),
-            "diet": ft.Column([meal, food, grams, diet_kcal, diet_note], spacing=8),
             "weight": ft.Column([kg, waist, fat], spacing=8),
             "sleep": ft.Column([bedtime, wake, quality], spacing=8),
         }
@@ -416,15 +410,6 @@ def main(page: ft.Page) -> None:
                         distance.value,
                         exercise_kcal.value,
                         "",
-                    )
-                elif selected == "diet":
-                    records.save_diet(
-                        record_day,
-                        meal.value or "早餐",
-                        food.value or "",
-                        grams.value or "",
-                        diet_kcal.value,
-                        diet_note.value or "",
                     )
                 elif selected == "weight":
                     records.save_weight(record_day, kg.value or "", waist.value, fat.value)

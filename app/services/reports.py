@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from ..db.models import (
     Budget,
     Diary,
-    Diet,
     Entertainment,
     Exercise,
     Habit,
@@ -160,11 +159,6 @@ def _health_section(session: Session, start: date, end: date) -> dict[str, Any]:
             Exercise.is_deleted.is_(False), Exercise.date.between(start, end)
         )
     ).all()
-    diets = session.execute(
-        select(Diet.calories, Diet.date).where(
-            Diet.is_deleted.is_(False), Diet.date.between(start, end)
-        )
-    ).all()
     weights = session.execute(
         select(Weight.kg, Weight.date)
         .where(Weight.is_deleted.is_(False), Weight.date.between(start, end))
@@ -184,8 +178,6 @@ def _health_section(session: Session, start: date, end: date) -> dict[str, Any]:
         "exercise_minutes": round(sum(float(item.minutes or 0) for item in exercises)),
         "exercise_calories": round(sum(float(item.calories or 0) for item in exercises)),
         "exercise_kinds": by_kind.most_common(5),
-        "diet_calories": round(sum(float(item.calories or 0) for item in diets)),
-        "diet_days": len({item.date for item in diets}),
         "weight_first": round(float(weights[0].kg), 1) if weights else None,
         "weight_last": round(float(weights[-1].kg), 1) if weights else None,
         "weight_delta": weight_delta,

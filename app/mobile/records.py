@@ -10,7 +10,6 @@ from sqlalchemy import select
 from ..db.models import (
     Account,
     Diary,
-    Diet,
     Exercise,
     Note,
     Sleep,
@@ -24,12 +23,11 @@ from ..db.session import session_scope
 from ..services.dates import diary_title, parse_entry_date, parse_hours
 from ..services.notes import PinLimitError, toggle_pin
 from ..services.diary import ensure_diary
-from ..services.health import calorie_of, estimate_exercise_calories, latest_weight_kg
+from ..services.health import estimate_exercise_calories, latest_weight_kg
 from ..services.sync import mark_pending_write
 from ..services.todo_views import normalize_priority, priority_label
 
 EXERCISE_KINDS = ("跑步", "快走", "骑行", "游泳", "力量训练", "瑜伽", "跳绳", "爬楼")
-MEALS = ("早餐", "午餐", "晚餐", "加餐")
 EXPENSE_CATEGORIES = ("餐饮", "交通", "购物", "居住", "娱乐", "医疗", "教育", "通讯", "人情", "其他")
 INCOME_CATEGORIES = ("工资", "奖金", "理财", "兼职", "礼金", "报销", "其他")
 PRIORITIES = (("", "无"), ("low", "低"), ("medium", "中"), ("high", "高"))
@@ -198,39 +196,6 @@ def save_exercise(
             minutes=int(mins),
             distance_km=distance,
             calories=burned,
-            note=(note or "").strip(),
-        )
-        record_id = row.id
-    mark_pending_write()
-    return record_id
-
-
-def save_diet(
-    day: date,
-    meal: str,
-    food: str,
-    grams: float,
-    calories: float | None,
-    note: str,
-) -> str:
-    name = (food or "").strip()
-    if not name:
-        raise RecordError("请填写食物")
-    if meal not in MEALS:
-        raise RecordError("请选择餐次")
-    weight = _required_number(grams, "重量", 1, 10_000)
-    kcal = _optional_number(calories, "热量", 0, 100_000)
-    with session_scope() as session:
-        if kcal is None:
-            kcal = calorie_of(session, name, weight)
-        row = create(
-            session,
-            Diet,
-            date=day,
-            meal=meal,
-            food=name,
-            grams=weight,
-            calories=kcal,
             note=(note or "").strip(),
         )
         record_id = row.id
