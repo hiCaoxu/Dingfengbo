@@ -93,6 +93,9 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "autostart": False,
     # 打包后的 exe 已为其创建过桌面快捷方式时记下绝对路径。路径变了（换目录）会重做。
     "desktop_shortcut_exe": "",
+    # 首页回顾笔记：同一天聚焦页和数据概览共用一篇，跨天才换。
+    "daily_review_date": "",
+    "daily_review_note_id": "",
     "close_to_tray": False,
     # 同步：选择性同步。
     # ``sync_all_tables=True`` 表示「全部同步」（``sync_tables`` 被忽略）；

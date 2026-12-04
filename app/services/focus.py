@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import threading
 from datetime import date, timedelta
 from typing import Any
 
@@ -21,6 +23,7 @@ from ..db.models import (
     Transaction,
     Weight,
 )
+from ..config import load_settings, save_settings
 from ..db.session import session_scope
 from . import budget as budget_service
 from .dates import local_date_from_utc, lunar_text
@@ -30,6 +33,9 @@ from .holidays import holiday_name
 from .money import to_float
 
 logger = logging.getLogger(__name__)
+
+# 聚焦页和数据概览会各查一次，刷新也走后台线程。不锁的话同一天可能各抽一篇再互相覆盖。
+_REVIEW_LOCK = threading.Lock()
 
 def _writing_streak(session, today: date) -> int:
     """连续写作天数：只取「有正文」的日期列，不把整篇日记搬进内存。
@@ -99,12 +105,6 @@ def today_focus(today: date | None = None) -> dict[str, Any]:
                 Transaction.date == today,
             )
         )
-        note = session.scalar(
-            select(Note)
-            .where(Note.is_deleted.is_(False))
-            .order_by(func.random())
-            .limit(1)
-        )
         streak = _writing_streak(session, today)
         pomodoro = sum(
             int(item.pomodoro_count or 0)
@@ -137,8 +137,50 @@ def today_focus(today: date | None = None) -> dict[str, Any]:
         "habits": habits,
         "habits_pending": pending_today(today),
         "pomodoro": pomodoro,
-        "note": note,
+        "note": daily_review_note(today),
     }
+
+
+def _review_note_id(note_ids: list[str], today: date) -> str:
+    """同一天、同一批笔记，序号固定。用日期哈希，不用会随进程变的 hash()。"""
+    digest = hashlib.sha256(today.isoformat().encode()).hexdigest()
+    return note_ids[int(digest, 16) % len(note_ids)]
+
+
+def daily_review_note(today: date | None = None) -> Note | None:
+    """今天的回顾笔记。聚焦页和数据概览共用，当天刷新、重启都不换。
+
+    记在设置里，而不是每次 ``ORDER BY RANDOM()``。笔记被删掉才在当天另选一篇，
+    之后仍固定到明天。当天新写的笔记不把已经选中的那篇换掉。
+    """
+    today = today or date.today()
+    day = today.isoformat()
+    with _REVIEW_LOCK:
+        settings = load_settings()
+        saved_day = str(settings.get("daily_review_date") or "")
+        saved_id = str(settings.get("daily_review_note_id") or "")
+        with session_scope() as session:
+            if saved_day == day and saved_id:
+                current = session.get(Note, saved_id)
+                if current is not None and not current.is_deleted:
+                    return current
+            note_ids = list(
+                session.scalars(
+                    select(Note.id)
+                    .where(Note.is_deleted.is_(False))
+                    .order_by(Note.id)
+                )
+            )
+            if not note_ids:
+                return None
+            note = session.get(Note, _review_note_id(note_ids, today))
+        if note is None:
+            return None
+        if saved_day != day or saved_id != note.id:
+            settings["daily_review_date"] = day
+            settings["daily_review_note_id"] = note.id
+            save_settings(settings)
+        return note
 
 
 def brief_text(data: dict[str, Any]) -> str:

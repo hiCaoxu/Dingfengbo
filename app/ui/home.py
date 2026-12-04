@@ -13,6 +13,7 @@ from ..db.models import Account, Diary, Exercise, Note, Sleep, Todo, Transaction
 from ..db.session import session_scope
 from ..icons import QUICK, ico
 from ..services.dates import day_of_year, iso_week, local_date_from_utc, lunar_text, shift_month, weekday_cn
+from ..services.focus import daily_review_note
 from ..services.finance import money, month_summary, total_assets
 from ..services.sync import mark_pending_write
 from .. import theme as th
@@ -375,17 +376,13 @@ def build(page: ft.Page, refresh, on_open_diary, on_open_note, navigate=None) ->
                     ).order_by(Todo.due_date)
                 )
             )[:5]
-            note = session.scalar(
-                select(Note).where(Note.is_deleted.is_(False))
-                .order_by(func.random()).limit(1)
-            )
         return {
             "view": "home",
             "summary": summary,
             "assets": assets,
             "todo_today": todo_today,
             "todo_soon": todo_soon,
-            "note": note,
+            "note": daily_review_note(today),
             # 热力图聚合（6 次 GROUP BY + 已完成待办）必须在后台算完再交给 UI 线程。
             "heatmap": _heatmap_data(today),
         }
