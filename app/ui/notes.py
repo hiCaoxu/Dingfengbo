@@ -15,6 +15,13 @@ from ..db.session import session_scope
 from ..icons import ACTIONS, ico
 from ..services.covers import is_safe_remote_url
 from ..services.markdown import highlight_lines, inline_spans, parse
+from ..services.note_links import (
+    active_mention,
+    backlinks_for,
+    insert_mention,
+    mention_plain,
+    rank_notes,
+)
 from ..services.notes import PinLimitError, toggle_pin
 from ..services.sync import mark_pending_write
 from .. import theme as th
@@ -212,7 +219,7 @@ def _table(header: list[str], rows: list[list[str]]) -> ft.Control:
             [
                 ft.Container(
                     content=ft.Text(
-                        value, size=15, color=th.TEXT, weight="bold" if bold else None,
+                        mention_plain(value), size=15, color=th.TEXT, weight="bold" if bold else None,
                         selectable=True,
                     ),
                     expand=True,
@@ -233,18 +240,25 @@ def _table(header: list[str], rows: list[list[str]]) -> ft.Control:
     return ft.Column(body, spacing=0, data="md-table")
 
 
-def render_blocks(blocks: list[dict], page: ft.Page | None = None) -> ft.Control:
+def render_blocks(
+    blocks: list[dict],
+    page: ft.Page | None = None,
+    on_mention=None,
+    *,
+    expand: bool = True,
+) -> ft.Control:
     """把 parse 得到的块列表构建为 Flet 控件树（需在 UI 线程调用）。"""
     controls: list[ft.Control] = []
     for block in blocks:
         kind = block["type"]
         if kind == "heading":
             # 标题比正文大两级以上，段前留白，读起来像一篇笔记而不是一排标签。
+            # 标题不用可点击的引用样式：字号和正文引用不一致，这里只把 id 收成 @标题。
             size = {1: 26, 2: 21, 3: 18}.get(block["level"], 16)
             controls.append(
                 ft.Container(
                     content=ft.Text(
-                        block["text"], size=size, color=th.TEXT, weight="bold", selectable=True,
+                        mention_plain(block["text"]), size=size, color=th.TEXT, weight="bold", selectable=True,
                     ),
                     padding=ft.Padding.only(top=14 if controls else 0, bottom=2),
                 )
@@ -262,7 +276,7 @@ def render_blocks(blocks: list[dict], page: ft.Page | None = None) -> ft.Control
             controls.append(
                 ft.Container(
                     content=ft.Text(
-                        spans=inline_spans(block["text"]),
+                        spans=inline_spans(block["text"], on_mention),
                         size=15,
                         color=th.TEXT,
                         selectable=True,
@@ -299,7 +313,7 @@ def render_blocks(blocks: list[dict], page: ft.Page | None = None) -> ft.Control
                         [
                             marker,
                             ft.Text(
-                                spans=inline_spans(text), size=15, selectable=True, expand=True,
+                                spans=inline_spans(text, on_mention), size=15, selectable=True, expand=True,
                             ),
                         ],
                         spacing=10,
@@ -334,18 +348,24 @@ def render_blocks(blocks: list[dict], page: ft.Page | None = None) -> ft.Control
                 )
         else:
             controls.append(
-                ft.Text(spans=inline_spans(block["text"]), size=15, selectable=True)
+                ft.Text(spans=inline_spans(block["text"], on_mention), size=15, selectable=True)
             )
     return ft.Column(
         controls,
         spacing=16,
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
+        scroll=ft.ScrollMode.AUTO if expand else None,
+        expand=expand,
     )
 
 
-def render_markdown(markdown: str, page: ft.Page | None = None) -> ft.Control:
-    return render_blocks(parse(markdown or ""), page)
+def render_markdown(
+    markdown: str,
+    page: ft.Page | None = None,
+    on_mention=None,
+    *,
+    expand: bool = True,
+) -> ft.Control:
+    return render_blocks(parse(markdown or ""), page, on_mention=on_mention, expand=expand)
 
 
 def _save_fields(note_id: str, **fields) -> bool:
@@ -411,7 +431,7 @@ def _matches_path(note_tags: list[str], path: str) -> bool:
     return False
 
 
-def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
+def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Control:
     global _preview, _preview_generation
     _preview_generation += 1
     generation = _preview_generation
@@ -453,9 +473,19 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
     )
     with session_scope() as session:
         # 只为标签补全取 tags 列，避免把全部正文搬进内存。
+        # 引用候选只要 id 和标题，同样不取正文。
         all_tag_paths = _collect_tag_paths(
             session.scalars(select(Note.tags).where(Note.is_deleted.is_(False))).all()
         )
+        catalog = [
+            (row.id, row.title or "")
+            for row in session.execute(
+                select(Note.id, Note.title)
+                .where(Note.is_deleted.is_(False))
+                .order_by(Note.pinned.desc(), Note.updated_at.desc())
+            ).all()
+        ]
+    incoming = backlinks_for(note_id)
     tags_field = ft.TextField(
         value=tags_text(tags_raw),
         border=ft.NoInputBorder(),
@@ -505,10 +535,55 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
         suggestion_row.controls = []
         suggestion_row.visible = False
         suggestion_row.update()
+
+    def open_linked(target_id: str) -> None:
+        # 跳走之前先把这篇落库，否则刚打的 @ 还停在防抖里，对方的被引用记录对不上。
+        _schedule_save()
+        _flush_autosave()
+        if target_id == note_id:
+            return
+        with session_scope() as session:
+            linked = session.get(Note, target_id)
+        if linked is None or linked.is_deleted:
+            snack(page, "这篇笔记已经不在了", th.ACCENT)
+            return
+        if on_open is not None:
+            on_open(linked)
+
+    def _backlink_row(item: dict) -> ft.Control:
+        excerpt = item.get("excerpt") or ""
+        lines: list[ft.Control] = [
+            ft.Text(item["title"], size=14, color=th.PRIMARY, weight="bold"),
+        ]
+        if excerpt:
+            lines.append(
+                ft.Text(
+                    excerpt,
+                    size=12,
+                    color=th.TEXT_MUTED,
+                    max_lines=2,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                )
+            )
+        return ft.Container(
+            content=ft.Column(lines, spacing=2, tight=True),
+            on_click=lambda _event, target=item["id"]: open_linked(target),
+            padding=ft.Padding.symmetric(vertical=4, horizontal=2),
+        )
+
+    backlink_block = ft.Column(
+        [
+            ft.Text("被引用", size=12, color=th.TEXT_MUTED),
+            *[_backlink_row(item) for item in incoming],
+        ],
+        spacing=2,
+        visible=bool(incoming),
+    )
+
     def _safe_render(value: str) -> ft.Control:
         """首渲染兜底：解析/构建失败时退回纯文本并记日志，别让预览区（甚至整窗）挂掉。"""
         try:
-            return render_markdown(value, page)
+            return render_markdown(value, page, open_linked)
         except Exception:
             logger.exception("Markdown 预览渲染失败，退回纯文本")
             return ft.Container(
@@ -533,13 +608,95 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
         filled=False,
         color=th.TEXT,
         text_style=ft.TextStyle(size=14, color=th.TEXT, font_family="Consolas", height=1.65),
-        hint_text="输入 Markdown；可切到预览或与源码并列。代码块使用 ```python 语法",
+        hint_text="输入 Markdown；输入 @ 可模糊引用其他笔记。代码块使用 ```python 语法",
         on_change=lambda e: (
             _schedule_save(),
             _update_preview(e.control.value or ""),
+            _refresh_mentions(allow_hide=True),
         ),
+        # 点候选时输入框会先失焦，光标可能被清掉。失焦不隐藏候选，插入仍用上次的 @ 位置。
+        on_selection_change=lambda e: _refresh_mentions(allow_hide=False),
         on_blur=lambda e: (_schedule_save(), _flush_autosave()),
     )
+    mention_box = ft.Column(spacing=6, tight=True, visible=False)
+    _mention_stamp: list = [None]
+    _mention_caret: list[int | None] = [None]
+
+    def _caret_of() -> int:
+        text = source.value or ""
+        selection = getattr(source, "selection", None)
+        if selection is not None and getattr(selection, "is_valid", False):
+            return min(selection.end, len(text))
+        return len(text)
+
+    def _pick_mention(picked_id: str, picked_title: str) -> None:
+        caret = _mention_caret[0]
+        if caret is None:
+            caret = _caret_of()
+        inserted = insert_mention(source.value or "", caret, picked_id, picked_title)
+        if inserted is None:
+            return
+        updated, new_caret = inserted
+        source.value = updated
+        try:
+            source.focus()
+        except Exception:
+            logger.debug("引用插入后聚焦失败", exc_info=True)
+        source.selection = ft.TextSelection(base_offset=new_caret, extent_offset=new_caret)
+        try:
+            source.update()
+        except Exception:
+            logger.debug("引用插入后刷新输入框失败", exc_info=True)
+        _schedule_save()
+        _update_preview(updated)
+        _mention_caret[0] = None
+        _refresh_mentions(allow_hide=True)
+
+    def _refresh_mentions(allow_hide: bool = True) -> None:
+        text = source.value or ""
+        caret = _caret_of()
+        active = active_mention(text, caret)
+        if active is None and not allow_hide:
+            return
+        if active is None:
+            stamp = None
+            hits: list[tuple[str, str]] = []
+            query = ""
+            _mention_caret[0] = None
+        else:
+            query = active[1]
+            hits = rank_notes(catalog, query, exclude_id=note_id)
+            stamp = (query, tuple(item[0] for item in hits))
+            _mention_caret[0] = caret
+        if stamp == _mention_stamp[0]:
+            return
+        _mention_stamp[0] = stamp
+        if active is None:
+            mention_box.visible = False
+            mention_box.controls = []
+        else:
+            if not hits:
+                hint = "没有匹配的笔记" if query else "没有其他笔记可引用"
+                chips: list[ft.Control] = []
+            else:
+                hint = f"引用笔记 · {query}" if query else "选择要引用的笔记"
+                chips = [
+                    tag_chip(
+                        label if len(label) <= 24 else label[:24] + "…",
+                        False,
+                        lambda _event, picked=nid, title=label: _pick_mention(picked, title),
+                    )
+                    for nid, label in hits
+                ]
+            mention_box.controls = [
+                ft.Text(hint, size=12, color=th.TEXT_MUTED),
+                ft.Row(chips, wrap=True, spacing=6),
+            ]
+            mention_box.visible = True
+        try:
+            mention_box.update()
+        except Exception:
+            logger.debug("引用候选尚未挂到页面", exc_info=True)
 
     def _render_preview(value: str, generation: int) -> None:
         text = value or ""
@@ -561,7 +718,7 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
                 if generation != _preview_generation:
                     return
                 if _preview is not None:
-                    _preview.content = render_blocks(blocks, page)
+                    _preview.content = render_blocks(blocks, page, open_linked)
                     # 只刷预览区。整页 update 会把自定义标题栏的窗口闪一帧。
                     _preview.update()
             except Exception:
@@ -597,7 +754,11 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
         _flush_autosave()
         on_back(e)
 
-    source_card = card(ft.Column([source], spacing=10, expand=True), title="源码", expand=1)
+    source_card = card(
+        ft.Column([mention_box, source], spacing=10, expand=True),
+        title="源码",
+        expand=1,
+    )
     preview_card = card(_preview, title="实时预览", expand=1)
     editor_row = ft.Row(
         spacing=14,
@@ -662,7 +823,7 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
         [
             page_header(
                 "编辑笔记",
-                "自动保存 · 源码、预览或并列",
+                "自动保存 · 输入 @ 引用笔记",
                 actions=[
                     _pin_button(page, note_id, pinned),
                     mode_row,
@@ -675,6 +836,7 @@ def build_preview(page: ft.Page, note: Note, on_back) -> ft.Control:
                     [
                         title_field,
                         ft.Column([tags_field, suggestion_row], spacing=6),
+                        backlink_block,
                         divider(),
                         editor_row,
                     ],

@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -262,3 +265,144 @@ async def _sync(page) -> None:
             logger.debug("托盘同步结果回 UI 线程失败", exc_info=True)
 
     page.run_thread(worker)
+
+
+# ------------------------------------------------------------------ 桌面快捷方式
+
+
+def should_create_desktop_shortcut(
+    *,
+    frozen: bool,
+    platform_name: str,
+    recorded_exe: str,
+    current_exe: str,
+) -> bool:
+    """打包后的 Windows 程序，且这个 exe 路径还没创建过快捷方式。
+
+    源码运行 ``python main.py`` 不创建。同一路径只做一次：用户删掉快捷方式后
+    不会每次启动都加回来。换了文件夹（路径变了）会再做一次，并覆盖同名快捷方式。
+    """
+    if not frozen or platform_name != "win32":
+        return False
+    if not current_exe:
+        return False
+    return os.path.normcase(recorded_exe) != os.path.normcase(current_exe)
+
+
+def desktop_directory() -> Path | None:
+    """当前用户桌面。注册表里的路径能跟上 OneDrive 重定向，失败再退回用户目录下的 Desktop。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as key:
+            raw, _ = winreg.QueryValueEx(key, "Desktop")
+        path = Path(os.path.expandvars(str(raw)))
+        if path.is_dir():
+            return path
+    except OSError:
+        logger.debug("读取桌面目录失败", exc_info=True)
+    fallback = Path.home() / "Desktop"
+    return fallback if fallback.is_dir() else None
+
+
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def create_shortcut(lnk: Path, target: Path) -> bool:
+    """写一个指向 target 的 .lnk。工作目录必须是 exe 所在文件夹，否则找不到旁边的 _internal。"""
+    if sys.platform != "win32":
+        return False
+    if not target.is_file():
+        logger.warning("快捷方式目标不存在：%s", target)
+        return False
+    script = "\n".join(
+        [
+            "$ws = New-Object -ComObject WScript.Shell",
+            f"$sc = $ws.CreateShortcut({_ps_quote(str(lnk))})",
+            f"$sc.TargetPath = {_ps_quote(str(target))}",
+            f"$sc.WorkingDirectory = {_ps_quote(str(target.parent))}",
+            f"$sc.IconLocation = {_ps_quote(str(target) + ',0')}",
+            "$sc.WindowStyle = 1",
+            "$sc.Description = '定风波'",
+            "$sc.Save()",
+        ]
+    )
+    path: Path | None = None
+    completed = None
+    try:
+        handle = tempfile.NamedTemporaryFile(suffix=".ps1", delete=False)
+        path = Path(handle.name)
+        handle.close()
+        # PowerShell 5.1 默认用系统 ANSI 读无 BOM 的脚本，中文路径会写错。
+        path.write_text(script, encoding="utf-8-sig")
+        completed = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("创建桌面快捷方式失败：%s", exc)
+        return False
+    finally:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.debug("删除快捷方式脚本失败", exc_info=True)
+    if completed is None or completed.returncode != 0 or not lnk.is_file():
+        detail = ""
+        if completed is not None and completed.stderr:
+            detail = completed.stderr.decode("utf-8", "replace")[:300]
+        code = completed.returncode if completed is not None else "none"
+        logger.warning("创建桌面快捷方式失败（exit %s）：%s", code, detail)
+        return False
+    return True
+
+
+def ensure_desktop_shortcut() -> None:
+    """启动时调用。失败只记日志，不影响进主界面。"""
+    try:
+        _ensure_desktop_shortcut()
+    except Exception:
+        logger.exception("创建桌面快捷方式失败")
+
+
+def _ensure_desktop_shortcut() -> None:
+    from ..config import load_settings, save_settings
+
+    frozen = bool(getattr(sys, "frozen", False))
+    current = str(Path(sys.executable).resolve()) if frozen else ""
+    recorded = str(load_settings().get("desktop_shortcut_exe") or "")
+    if not should_create_desktop_shortcut(
+        frozen=frozen,
+        platform_name=sys.platform,
+        recorded_exe=recorded,
+        current_exe=current,
+    ):
+        return
+    desktop = desktop_directory()
+    if desktop is None:
+        logger.warning("找不到桌面目录，跳过快捷方式")
+        return
+    if not create_shortcut(desktop / "定风波.lnk", Path(current)):
+        return
+    settings = load_settings()
+    settings["desktop_shortcut_exe"] = current
+    save_settings(settings)
+    logger.info("已创建桌面快捷方式")

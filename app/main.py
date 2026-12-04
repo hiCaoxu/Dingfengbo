@@ -158,6 +158,8 @@ def main(page: ft.Page) -> None:
     ensure_sample_file()
     # 每日自动备份放后台线程：SQLite 在线快照不影响启动速度，失败只记日志。
     threading.Thread(target=maybe_daily_backup, daemon=True).start()
+    # 绿色包没有安装器。打包后的 exe 第一次运行时在桌面放「定风波」快捷方式。
+    threading.Thread(target=system_integration.ensure_desktop_shortcut, daemon=True).start()
     # 固定支出/订阅：到期自动生成交易（幂等，重复启动不会重复记账）。
     threading.Thread(target=_generate_recurring, daemon=True).start()
 
@@ -557,7 +559,9 @@ def main(page: ft.Page) -> None:
             if note is None:
                 body.content = notes.build(page, refresh, open_note_preview)
             else:
-                body.content = notes.build_preview(page, note, lambda e: navigate("notes"))
+                body.content = notes.build_preview(
+                    page, note, lambda e: navigate("notes"), open_note_preview
+                )
         elif current == "health":
             body.content = health_ui.build(page, refresh)
         elif current == "fun":

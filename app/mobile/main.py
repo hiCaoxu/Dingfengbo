@@ -13,6 +13,7 @@ from ..config import DEFAULT_SERVER_URL, LOGS_DIR, load_settings, save_settings
 from ..db.session import init_db
 from ..icons import ico
 from ..logging_setup import setup_logging
+from ..services.note_links import backlinks_for
 from ..services.sync import probe, sync_client
 from . import records, scheduler
 
@@ -297,10 +298,29 @@ def main(page: ft.Page) -> None:
 
                 content = note["content"] or ""
                 body = (
-                    render_markdown(content, page)
+                    render_markdown(content, page, on_mention=_open_note, expand=False)
                     if content.strip()
                     else ft.Text("（空）", size=th.FONT_BODY, color=th.TEXT_MUTED)
                 )
+                incoming = backlinks_for(note["id"])
+                backlinks: list[ft.Control] = []
+                if incoming:
+                    rows: list[ft.Control] = []
+                    for item in incoming:
+                        rows.append(
+                            ft.TextButton(
+                                item["title"],
+                                on_click=lambda _event, note_id=item["id"]: _open_note(note_id),
+                            )
+                        )
+                        if item.get("excerpt"):
+                            rows.append(
+                                ft.Text(item["excerpt"], size=th.FONT_CAPTION, color=th.TEXT_MUTED)
+                            )
+                    backlinks = [
+                        ft.Text("被引用", size=th.FONT_CAPTION, color=th.TEXT_MUTED),
+                        *rows,
+                    ]
                 def pin_open_note(_event) -> None:
                     try:
                         records.toggle_note_pin(note["id"])
@@ -326,9 +346,11 @@ def main(page: ft.Page) -> None:
                         ),
                         ft.Text(note["title"], size=th.FONT_PAGE_TITLE, color=th.TEXT, weight="bold"),
                         body,
+                        *backlinks,
                     ],
                     spacing=12,
                     expand=True,
+                    scroll=ft.ScrollMode.AUTO,
                 )
         notes = records.list_notes()
         if not notes:

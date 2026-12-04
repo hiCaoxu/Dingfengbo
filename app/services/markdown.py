@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 import flet as ft
@@ -13,6 +14,7 @@ from pygments.lexers.special import TextLexer
 from pygments.token import Token
 
 from .. import theme as th
+from .note_links import MENTION_RE
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +61,36 @@ def highlight_lines(code: str, lang: str = "") -> list[list[ft.TextSpan]]:
     return result or [[]]
 
 
-def inline_spans(text: str) -> list[ft.TextSpan]:
-    """支持 **粗体**、*斜体*、`行内代码`。"""
-    pattern = re.compile(r"(\*\*.*?\*\*|\*.*?\*|`.*?`)")
+# 引用要先于粗体/斜体匹配，否则标题里的 * 会把整段吃进斜体。
+_INLINE = re.compile(rf"({MENTION_RE.pattern}|\*\*.*?\*\*|\*.*?\*|`.*?`)")
+
+
+def _mention_span(title: str, note_id: str, on_mention: Callable[[str], None] | None) -> ft.TextSpan:
+    span = ft.TextSpan(
+        f"@{title}",
+        style=ft.TextStyle(size=15, color=th.PRIMARY, weight="bold"),
+    )
+    if on_mention is not None:
+        span.on_click = lambda _event, target=note_id: on_mention(target)
+    return span
+
+
+def inline_spans(
+    text: str,
+    on_mention: Callable[[str], None] | None = None,
+) -> list[ft.TextSpan]:
+    """支持 **粗体**、*斜体*、`行内代码`，以及 `@[标题](note:id)` 引用。"""
+    source = text or ""
     spans: list[ft.TextSpan] = []
-    for part in pattern.split(text):
-        if not part:
-            continue
-        if part.startswith("**") and part.endswith("**"):
+    cursor = 0
+    for match in _INLINE.finditer(source):
+        if match.start() > cursor:
+            spans.append(ft.TextSpan(source[cursor:match.start()], style=ft.TextStyle(size=15, height=1.7, color=th.TEXT)))
+        part = match.group(0)
+        mention = MENTION_RE.fullmatch(part)
+        if mention:
+            spans.append(_mention_span(mention.group(1), mention.group(2), on_mention))
+        elif part.startswith("**") and part.endswith("**"):
             spans.append(ft.TextSpan(part[2:-2], style=ft.TextStyle(size=15, color=th.TEXT, weight="bold")))
         elif part.startswith("`") and part.endswith("`"):
             spans.append(
@@ -81,6 +105,9 @@ def inline_spans(text: str) -> list[ft.TextSpan]:
             spans.append(ft.TextSpan(part[1:-1], style=ft.TextStyle(size=15, color=th.TEXT, italic=True)))
         else:
             spans.append(ft.TextSpan(part, style=ft.TextStyle(size=15, height=1.7, color=th.TEXT)))
+        cursor = match.end()
+    if cursor < len(source):
+        spans.append(ft.TextSpan(source[cursor:], style=ft.TextStyle(size=15, height=1.7, color=th.TEXT)))
     return spans
 
 

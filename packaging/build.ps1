@@ -56,6 +56,7 @@ $readme = Join-Path $appDir "使用说明.txt"
 3. 升级 = 用新版本的整个文件夹替换旧文件夹，数据不受影响。
 4. 应用数据（数据库、设置、日志）保存在 D:\Data\Dingfengbo\，与程序目录分离。
 5. 需要开机自启时，把 定风波.exe 的快捷方式放入 shell:startup 目录。
+6. 首次运行会在桌面创建「定风波」快捷方式。以后如果整个文件夹挪了位置，再运行一次，快捷方式会指向新的 exe。
 "@ | Set-Content -LiteralPath $readme -Encoding UTF8
 
 $zip = Join-Path "$root\dist" "定风波-v$version.zip"

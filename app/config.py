@@ -91,6 +91,8 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "hidden_modules": [],
     # 系统集成：开机自启、关闭窗口最小化（有 pystray 时收入托盘）
     "autostart": False,
+    # 打包后的 exe 已为其创建过桌面快捷方式时记下绝对路径。路径变了（换目录）会重做。
+    "desktop_shortcut_exe": "",
     "close_to_tray": False,
     # 同步：选择性同步。
     # ``sync_all_tables=True`` 表示「全部同步」（``sync_tables`` 被忽略）；
