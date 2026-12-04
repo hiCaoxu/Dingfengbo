@@ -15,6 +15,7 @@ from app.services.note_links import (
     backlinks_for,
     find_backlinks,
     insert_mention,
+    mention_anchor,
     mention_plain,
     mention_token,
     rank_notes,
@@ -81,6 +82,22 @@ class MentionSyntaxTests(unittest.TestCase):
         self.assertTrue(updated.startswith(f"见 {mention_token(_NOTE, '定风波')} "))
         self.assertTrue(updated.endswith("尾"))
         self.assertEqual(updated[caret:], "尾")
+
+
+class MentionAnchorTests(unittest.TestCase):
+    def test_at_the_start_is_the_origin(self) -> None:
+        self.assertEqual(mention_anchor("@定", 0, font_size=10, line_factor=1.6), (0.0, 0.0))
+
+    def test_newline_moves_to_the_next_line(self) -> None:
+        left, top = mention_anchor("甲\n@", 2, font_size=10, line_factor=1.6)
+        self.assertEqual(left, 0.0)
+        self.assertEqual(top, 16.0)
+
+    def test_wraps_when_the_line_is_full(self) -> None:
+        # 字号 10 的西文宽 6.2，行宽 20：第三个字放不下就换行。
+        left, top = mention_anchor("abcd@", 4, width=20, font_size=10, line_factor=1.6)
+        self.assertGreater(top, 0)
+        self.assertLess(left, 20)
 
 
 class RankTests(unittest.TestCase):

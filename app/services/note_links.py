@@ -38,6 +38,46 @@ def mentioned_ids(content: str) -> list[str]:
     return [note_id for _title, note_id in MENTION_RE.findall(content or "")]
 
 
+def _glyph_width(char: str, font_size: float) -> float:
+    """没有排版引擎时的近似：Consolas 里西文窄、汉字接近方块。"""
+    if char == "\t":
+        return font_size * 2
+    if ord(char) <= 0x7F:
+        return font_size * 0.62
+    return font_size
+
+
+def mention_anchor(
+    text: str,
+    index: int,
+    *,
+    width: float = 10_000,
+    font_size: float = 14,
+    line_factor: float = 1.65,
+) -> tuple[float, float]:
+    """@ 这个字左上角在文本框里的大致 (left, top)。
+
+    候选要贴着 @，而不是固定在编辑区顶部。文本框会折行，这里按字宽累加，
+    超过一行可用宽度就换行。
+    """
+    index = max(0, min(index, len(text or "")))
+    line_height = font_size * line_factor
+    usable = width if width >= font_size else 10_000
+    left = 0.0
+    top = 0.0
+    for char in (text or "")[:index]:
+        if char == "\n":
+            left = 0.0
+            top += line_height
+            continue
+        advance = _glyph_width(char, font_size)
+        if left > 0 and left + advance > usable:
+            left = 0.0
+            top += line_height
+        left += advance
+    return left, top
+
+
 def active_mention(text: str, caret: int) -> tuple[int, str] | None:
     """光标正停在一个未完成的 @查询上时，返回 (@ 的位置, 查询词)。
 

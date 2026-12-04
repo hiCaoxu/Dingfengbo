@@ -19,6 +19,7 @@ from ..services.note_links import (
     active_mention,
     backlinks_for,
     insert_mention,
+    mention_anchor,
     mention_plain,
     rank_notes,
 )
@@ -602,7 +603,9 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
     source = ft.TextField(
         value=content_text,
         multiline=True,
-        expand=True,
+        min_lines=10,
+        # 不在输入框内部滚动：整段文字和贴在 @ 上的候选一起被外层带着滚，位置才对得上。
+        expand=False,
         border=ft.NoInputBorder(),
         border_width=0,
         filled=False,
@@ -618,7 +621,17 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         on_selection_change=lambda e: _refresh_mentions(allow_hide=False),
         on_blur=lambda e: (_schedule_save(), _flush_autosave()),
     )
-    mention_box = ft.Column(spacing=6, tight=True, visible=False)
+    # 候选浮在源码上，left/top 跟着 @，不占编辑区开头的一行。
+    mention_box = ft.Container(
+        visible=False,
+        left=0,
+        top=0,
+        width=240,
+        bgcolor=th.CARD,
+        border=th.card_border(),
+        border_radius=8,
+        padding=ft.Padding.symmetric(vertical=6, horizontal=8),
+    )
     _mention_stamp: list = [None]
     _mention_caret: list[int | None] = [None]
 
@@ -673,25 +686,43 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         _mention_stamp[0] = stamp
         if active is None:
             mention_box.visible = False
-            mention_box.controls = []
+            mention_box.content = None
         else:
+            field_width = float(getattr(source, "width", None) or 480)
+            left, line_top = mention_anchor(
+                text, active[0], width=max(80.0, field_width - 8), font_size=14, line_factor=1.65,
+            )
+            line_height = 14 * 1.65
+            rows: list[ft.Control] = []
             if not hits:
-                hint = "没有匹配的笔记" if query else "没有其他笔记可引用"
-                chips: list[ft.Control] = []
+                rows.append(ft.Text(
+                    "没有匹配的笔记" if query else "没有其他笔记可引用",
+                    size=12, color=th.TEXT_MUTED,
+                ))
             else:
-                hint = f"引用笔记 · {query}" if query else "选择要引用的笔记"
-                chips = [
-                    tag_chip(
-                        label if len(label) <= 24 else label[:24] + "…",
-                        False,
-                        lambda _event, picked=nid, title=label: _pick_mention(picked, title),
+                if query:
+                    rows.append(ft.Text(query, size=12, color=th.TEXT_MUTED))
+                rows.extend(
+                    ft.Container(
+                        content=ft.Text(
+                            label if len(label) <= 16 else label[:16] + "…",
+                            size=14, color=th.TEXT,
+                        ),
+                        on_click=lambda _event, picked=nid, title=label: _pick_mention(picked, title),
+                        padding=ft.Padding.symmetric(vertical=4, horizontal=2),
                     )
                     for nid, label in hits
-                ]
-            mention_box.controls = [
-                ft.Text(hint, size=12, color=th.TEXT_MUTED),
-                ft.Row(chips, wrap=True, spacing=6),
-            ]
+                )
+            popup_height = 28 + 28 * max(1, len(hits))
+            # 贴在 @ 下一行；靠近编辑区底部时改到 @ 上方，避免被裁掉。
+            below = line_top + line_height
+            field_height = float(getattr(source, "height", None) or 360)
+            if below + popup_height > field_height and line_top > popup_height:
+                mention_box.top = max(0, line_top - popup_height)
+            else:
+                mention_box.top = below
+            mention_box.left = min(left, max(0, field_width - 248))
+            mention_box.content = ft.Column(rows, spacing=2, tight=True)
             mention_box.visible = True
         try:
             mention_box.update()
@@ -755,7 +786,11 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         on_back(e)
 
     source_card = card(
-        ft.Column([mention_box, source], spacing=10, expand=True),
+        ft.Column(
+            [ft.Stack([source, mention_box])],
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        ),
         title="源码",
         expand=1,
     )
@@ -836,9 +871,9 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
                     [
                         title_field,
                         ft.Column([tags_field, suggestion_row], spacing=6),
-                        backlink_block,
                         divider(),
                         editor_row,
+                        backlink_block,
                     ],
                     spacing=8,
                     expand=True,
