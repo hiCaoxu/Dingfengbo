@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Iterable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..db.models import Habit, HabitLog
 from ..db.repo import create, soft_delete, update
@@ -111,15 +111,19 @@ def week_count(days: Iterable[date], today: date | None = None) -> int:
     return sum(1 for day in set(days) if start <= day <= end)
 
 
-def overview(today: date | None = None) -> list[dict[str, Any]]:
-    """全部习惯的当日/周进度与连续天数（一次查询取回近一年打卡）。"""
+def overview(today: date | None = None, *, archived: bool = False) -> list[dict[str, Any]]:
+    """习惯的当日/周进度、连续天数和累计打卡天数。
+
+    ``archived=False`` 只返回还在用的习惯；归档的另查一次，避免混进今日待打卡。
+    连续天数仍看近一年，累计天数按全部打卡记录计，不受这个窗口限制。
+    """
     today = today or date.today()
     edge = today - timedelta(days=LOOKBACK_DAYS)
     with session_scope() as session:
         habits = list(
             session.scalars(
                 select(Habit)
-                .where(Habit.is_deleted.is_(False), Habit.archived.is_(False))
+                .where(Habit.is_deleted.is_(False), Habit.archived.is_(archived))
                 .order_by(Habit.created_at)
             )
         )
@@ -132,6 +136,14 @@ def overview(today: date | None = None) -> list[dict[str, Any]]:
                 )
             )
         )
+        totals = {
+            habit_id: int(count)
+            for habit_id, count in session.execute(
+                select(HabitLog.habit_id, func.count())
+                .where(HabitLog.is_deleted.is_(False), HabitLog.done.is_(True))
+                .group_by(HabitLog.habit_id)
+            ).all()
+        }
     by_habit: dict[str, set[date]] = defaultdict(set)
     for log in logs:
         by_habit[log.habit_id].add(log.date)
@@ -156,6 +168,7 @@ def overview(today: date | None = None) -> list[dict[str, Any]]:
                 "due_today": due_on(scheduled, today),
                 "done_today": done_today,
                 "streak": streak(days, today),
+                "total": int(totals.get(habit.id, 0)),
                 "longest": longest_streak(days),
                 "week_done": weekly,
                 "week_percent": round(weekly / max(1, target) * 100),
@@ -166,10 +179,15 @@ def overview(today: date | None = None) -> list[dict[str, Any]]:
 
 
 def check_in(habit_id: str, day: date | None = None, done: bool = True) -> str:
-    """打卡/取消打卡（按 habit+date 幂等），返回记录 ID。"""
+    """打卡/取消打卡（按 habit+date 幂等），返回记录 ID。
+
+    日期可以是今天或过去，用来补打卡。未来的日期不记。
+    """
     from ..services.sync import mark_pending_write
 
     day = day or date.today()
+    if day > date.today():
+        raise ValueError("不能给还没到的日期打卡")
     with session_scope() as session:
         row = session.scalar(
             select(HabitLog).where(
@@ -225,6 +243,18 @@ def save_habit(
                 note=note,
                 weekdays=stored_days,
             )
+    mark_pending_write()
+
+
+def set_archived(habit_id: str, archived: bool) -> None:
+    """归档后不再出现在待打卡里，打卡记录保留，累计天数还在。"""
+    from ..services.sync import mark_pending_write
+
+    with session_scope() as session:
+        habit = session.get(Habit, habit_id)
+        if habit is None or habit.is_deleted:
+            return
+        update(session, habit, archived=bool(archived))
     mark_pending_write()
 
 

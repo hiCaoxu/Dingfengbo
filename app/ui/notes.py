@@ -603,9 +603,7 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
     source = ft.TextField(
         value=content_text,
         multiline=True,
-        min_lines=10,
-        # 不在输入框内部滚动：整段文字和贴在 @ 上的候选一起被外层带着滚，位置才对得上。
-        expand=False,
+        expand=True,
         border=ft.NoInputBorder(),
         border_width=0,
         filled=False,
@@ -671,7 +669,8 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         active = active_mention(text, caret)
         if active is None and not allow_hide:
             return
-        if active is None:
+        # 只打了一个 @、还没输入查询词时不弹出：列表会盖住这个 @，没法接着打字。
+        if active is None or not active[1]:
             stamp = None
             hits: list[tuple[str, str]] = []
             query = ""
@@ -684,15 +683,16 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         if stamp == _mention_stamp[0]:
             return
         _mention_stamp[0] = stamp
-        if active is None:
+        if not query:
             mention_box.visible = False
             mention_box.content = None
         else:
             field_width = float(getattr(source, "width", None) or 480)
+            # 锚在光标而不是 @ 上，候选从查询词下一行开始，避免盖住正在输入的 @。
             left, line_top = mention_anchor(
-                text, active[0], width=max(80.0, field_width - 8), font_size=14, line_factor=1.65,
+                text, caret, width=max(80.0, field_width - 8), font_size=14, line_factor=1.65,
             )
-            line_height = 14 * 1.65
+            line_height = 14 * 1.65 + 8
             rows: list[ft.Control] = []
             if not hits:
                 rows.append(ft.Text(
@@ -786,13 +786,10 @@ def build_preview(page: ft.Page, note: Note, on_back, on_open=None) -> ft.Contro
         on_back(e)
 
     source_card = card(
-        ft.Column(
-            [ft.Stack([source, mention_box])],
-            scroll=ft.ScrollMode.AUTO,
-            expand=True,
-        ),
+        ft.Stack([source, mention_box], expand=True),
         title="源码",
         expand=1,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
     preview_card = card(_preview, title="实时预览", expand=1)
     editor_row = ft.Row(

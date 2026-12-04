@@ -171,7 +171,11 @@ def _query() -> dict:
                 .order_by(Todo.due_date, Todo.due_time, Todo.id)
             )
         )
-    return {"todos": todos, "habits": habits_overview()}
+    return {
+        "todos": todos,
+        "habits": habits_overview(),
+        "archived_habits": habits_overview(archived=True),
+    }
 
 
 def build(page: ft.Page, refresh) -> ft.Control:
@@ -609,7 +613,7 @@ def _render(page: ft.Page, refresh, data) -> ft.Control:
         expand=True,
     )
     right_column = ft.Column(
-        [render_habits_panel(page, refresh, data["habits"])],
+        [render_habits_panel(page, refresh, data["habits"], data.get("archived_habits") or [])],
         width=RIGHT_WIDTH,
         spacing=12,
         expand=True,

@@ -268,7 +268,7 @@ def render(
                     ft.Text(item["name"], size=th.FONT_BODY, color=th.TEXT, expand=True,
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     ft.Text(
-                        f"连续 {item['streak']} 天 · 本周 {item['week_done']}/{item['target_per_week']}"
+                        f"累计 {item.get('total', 0)} 天 · 连续 {item['streak']} 天 · 本周 {item['week_done']}/{item['target_per_week']}"
                         + (f" · {item['weekdays_text']}" if item.get("weekdays_text") else ""),
                         size=th.FONT_CAPTION, color=th.TEXT_MUTED,
                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,

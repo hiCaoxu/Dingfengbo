@@ -225,6 +225,27 @@ class HabitTests(unittest.TestCase):
         habit_service.check_in(overview["力量"]["id"], today, True)
         self.assertNotIn("力量", habit_service.pending_today(today))
 
+    def test_total_counts_every_check_in_and_archive_keeps_it(self) -> None:
+        habit_id = self.ids["habit_id"]
+        habit_service.check_in(habit_id, date.today() - timedelta(days=10), True)
+        active = {item["id"]: item for item in habit_service.overview()}
+        self.assertGreaterEqual(active[habit_id]["total"], 3)
+        habit_service.set_archived(habit_id, True)
+        self.assertNotIn(habit_id, {item["id"] for item in habit_service.overview()})
+        archived = {item["id"]: item for item in habit_service.overview(archived=True)}
+        self.assertEqual(archived[habit_id]["total"], active[habit_id]["total"])
+        habit_service.set_archived(habit_id, False)
+        self.assertIn(habit_id, {item["id"] for item in habit_service.overview()})
+
+    def test_backfill_past_day_and_reject_future(self) -> None:
+        habit_id = self.ids["habit_id"]
+        day = date.today() - timedelta(days=4)
+        habit_service.check_in(habit_id, day, True)
+        item = next(row for row in habit_service.overview() if row["id"] == habit_id)
+        self.assertIn(day, item["days"])
+        with self.assertRaises(ValueError):
+            habit_service.check_in(habit_id, date.today() + timedelta(days=1), True)
+
     def test_weekly_target_of_seven_clears_fixed_days(self) -> None:
         habit_service.save_habit(None, name="每天阅读", target_per_week=7, weekdays=[0, 2, 4])
         with session_scope() as session:
@@ -262,3 +283,7 @@ class HabitTests(unittest.TestCase):
         edit = open_habit_dialog(page, _Habit())
         edit_box = next(item for item in _walk(edit) if getattr(item, "data", None) == "habit-weekdays")
         self.assertTrue(edit_box.visible)
+
+
+if __name__ == "__main__":
+    unittest.main()
